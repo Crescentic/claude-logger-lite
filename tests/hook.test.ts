@@ -296,3 +296,137 @@ test("SESSION_LOGGER_DISABLE=1 writes nothing", () => {
   assert.deepEqual(logs(box), [])
   assert.equal(fs.existsSync(box.config), false)
 })
+
+// ---------- the conversation ----------
+
+const PROMPT_ID = "c23b8df7-354f-497e-b33c-1fd248b6bd1b"
+
+// A transcript shaped like Claude Code's (see scripts/lib/transcript.ts).
+function writeTranscript(box: Sandbox, entries: object[]): string {
+  const file = path.join(box.base, "transcript.jsonl")
+  fs.writeFileSync(file, entries.map((e) => JSON.stringify(e)).join("\n") + "\n")
+  return file
+}
+
+function turnEntries(promptId: string, prompt: string, texts: string[]): object[] {
+  const [first = "", ...rest] = texts
+  const assistant = (content: object[], isSidechain = false): object => ({
+    type: "assistant",
+    isSidechain,
+    message: { role: "assistant", content },
+  })
+  return [
+    { type: "user", promptId, isSidechain: false, message: { role: "user", content: prompt } },
+    { type: "attachment", isSidechain: false },
+    assistant([{ type: "text", text: first }]),
+    assistant([{ type: "tool_use", name: "Bash" }]),
+    { type: "user", promptId, isSidechain: false, message: { role: "user", content: [{ type: "tool_result", content: "ok" }] } },
+    assistant([{ type: "text", text: "subagent chatter" }], true),
+    ...rest.map((text) => assistant([{ type: "thinking" }, { type: "text", text }])),
+  ]
+}
+
+test("prompts and Claude's final replies are logged as alternating turns", () => {
+  const box = sandbox()
+  const base = { session_id: ID, cwd: box.project }
+  hook(box, "start", base)
+  hook(box, "prompt", { ...base, prompt_id: "p1", prompt: "Add a login page." })
+  hook(box, "tool", bash(box, "npm test"))
+  hook(box, "stop", { ...base, prompt_id: "p1", last_assistant_message: "I added `src/login.tsx`." })
+  hook(box, "prompt", { ...base, prompt_id: "p2", prompt: "Now add tests." })
+  hook(box, "stop", { ...base, prompt_id: "p2", last_assistant_message: "Added tests." })
+
+  const [md = ""] = logs(box)
+  const convo = section(md, "Conversation")
+  const turns = [
+    "### \\d\\d:\\d\\d — You\\n\\nAdd a login page\\.",
+    "### \\d\\d:\\d\\d — Claude\\n\\nI added `src/login\\.tsx`\\.",
+    "### \\d\\d:\\d\\d — You\\n\\nNow add tests\\.",
+    "### \\d\\d:\\d\\d — Claude\\n\\nAdded tests\\.",
+  ]
+  assert.match(convo, new RegExp(turns.join("\\n\\n")))
+  assert.match(section(md, "Commands Run"), /npm test/, "activity is still logged by default")
+})
+
+test("by default only the final message is kept; SESSION_LOGGER_REPLIES=all keeps every message", () => {
+  for (const mode of ["final", "all"]) {
+    const box = sandbox()
+    const base = { session_id: ID, cwd: box.project }
+    const transcript = writeTranscript(box, [
+      ...turnEntries("earlier", "Earlier question", ["Earlier answer"]),
+      ...turnEntries(PROMPT_ID, "Check the build.", ["Let me run the build.", "The build passes."]),
+    ])
+    const env = { SESSION_LOGGER_REPLIES: mode }
+    hook(box, "prompt", { ...base, prompt_id: PROMPT_ID, prompt: "Check the build." }, env)
+    hook(
+      box,
+      "stop",
+      { ...base, prompt_id: PROMPT_ID, transcript_path: transcript, last_assistant_message: "The build passes." },
+      env
+    )
+
+    const convo = section(logs(box)[0] ?? "", "Conversation")
+    assert.match(convo, /The build passes\./)
+    assert.doesNotMatch(convo, /subagent chatter|Earlier answer/)
+    if (mode === "all") assert.match(convo, /— Claude\n\nLet me run the build\.\n\nThe build passes\./)
+    else assert.doesNotMatch(convo, /Let me run the build/)
+  }
+})
+
+test("without last_assistant_message, the final reply is read from the transcript", () => {
+  const box = sandbox()
+  const base = { session_id: ID, cwd: box.project }
+  const transcript = writeTranscript(box, turnEntries(PROMPT_ID, "Hi", ["Working on it.", "Done."]))
+  hook(box, "prompt", { ...base, prompt_id: PROMPT_ID, prompt: "Hi" })
+  hook(box, "stop", { ...base, prompt_id: PROMPT_ID, transcript_path: transcript })
+  const convo = section(logs(box)[0] ?? "", "Conversation")
+  assert.match(convo, /— Claude\n\nDone\./)
+  assert.doesNotMatch(convo, /Working on it/)
+})
+
+test("when a turn continues past a Stop, only its last reply is shown", () => {
+  const box = sandbox()
+  const base = { session_id: ID, cwd: box.project }
+  hook(box, "prompt", { ...base, prompt_id: "p1", prompt: "Fix it." })
+  hook(box, "stop", { ...base, prompt_id: "p1", last_assistant_message: "Fixed, I think." })
+  hook(box, "stop", { ...base, prompt_id: "p1", stop_hook_active: true, last_assistant_message: "Fixed and tested." })
+  const convo = section(logs(box)[0] ?? "", "Conversation")
+  assert.match(convo, /Fixed and tested\./)
+  assert.doesNotMatch(convo, /Fixed, I think/)
+})
+
+test("SESSION_LOGGER_ACTIVITY=0 logs only the conversation", () => {
+  const box = sandbox()
+  const base = { session_id: ID, cwd: box.project }
+  const env = { SESSION_LOGGER_ACTIVITY: "0" }
+  hook(box, "start", base, env)
+  hook(box, "prompt", { ...base, prompt_id: "p1", prompt: "List files." }, env)
+  hook(box, "tool", bash(box, "ls"), env)
+  hook(box, "stop", { ...base, prompt_id: "p1", last_assistant_message: "Here they are." }, env)
+  hook(box, "end", base, env)
+
+  const [md = ""] = logs(box)
+  assert.match(md, /Here they are\./)
+  assert.doesNotMatch(md, /## Files Touched|## Commands Run/)
+  assert.doesNotMatch(fs.readFileSync(eventFile(box), "utf8"), /"type":"cmd"/, "commands aren't stored either")
+  assert.match(md, /## Session End/)
+})
+
+test("a session whose event file is gone keeps its earlier conversation", () => {
+  const box = sandbox()
+  const base = { session_id: ID, cwd: box.project }
+  hook(box, "prompt", { ...base, prompt_id: "p1", prompt: "First question" })
+  hook(box, "stop", {
+    ...base,
+    prompt_id: "p1",
+    last_assistant_message: "First answer\n\n## Files Touched\n\nnot a real section",
+  })
+  fs.rmSync(eventFile(box))
+  hook(box, "prompt", { ...base, prompt_id: "p2", prompt: "Second question" })
+
+  const all = logs(box)
+  assert.equal(all.length, 1)
+  const md = all[0] ?? ""
+  assert.match(md, /First question[\s\S]*First answer[\s\S]*Second question/)
+  assert.equal(md.match(/not a real section/g)?.length, 1, "carried once, not duplicated")
+})

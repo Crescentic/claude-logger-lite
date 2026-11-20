@@ -12,6 +12,13 @@ export interface HookInput {
   reason?: string
   tool_name?: string
   tool_input?: Record<string, unknown>
+  /** UserPromptSubmit: what the user typed. */
+  prompt?: string
+  /** Links a prompt to the Stop that ends its turn. */
+  prompt_id?: string
+  /** Stop: Claude's final message for the turn. */
+  last_assistant_message?: string
+  transcript_path?: string
 }
 
 /** Hook input whose `session_id` has been checked. */
@@ -45,6 +52,8 @@ export interface StartEvent {
 export interface CarriedEntries {
   /** When the event file was recreated. */
   at: string
+  /** The Conversation section's Markdown, verbatim. */
+  conversation?: string
   files: string[]
   commands: string[]
 }
@@ -63,6 +72,26 @@ export interface CmdEvent {
   tool: string
   command: string
   description: string
+}
+
+/** Something the user typed to Claude. */
+export interface PromptEvent {
+  type: "prompt"
+  t: string
+  promptId: string
+  text: string
+}
+
+/** Claude's reply at the end of a turn. */
+export interface ReplyEvent {
+  type: "reply"
+  t: string
+  /** The prompt this answers; "" if unknown. */
+  promptId: string
+  /** Claude's final message. */
+  text: string
+  /** Every message Claude wrote in the turn, when SESSION_LOGGER_REPLIES=all. */
+  messages?: string[]
 }
 
 export interface ResumeEvent {
@@ -86,7 +115,15 @@ export interface EndEvent {
   gitError?: string
 }
 
-export type SessionEvent = StartEvent | FileEvent | CmdEvent | ResumeEvent | StopEvent | EndEvent
+export type SessionEvent =
+  | StartEvent
+  | PromptEvent
+  | ReplyEvent
+  | FileEvent
+  | CmdEvent
+  | ResumeEvent
+  | StopEvent
+  | EndEvent
 
 /** The events of one kind, typed as that kind. */
 export function ofType<K extends SessionEvent["type"]>(

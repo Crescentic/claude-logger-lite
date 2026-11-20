@@ -2,7 +2,7 @@
 // clock, so it can be unit tested directly.
 
 import path from "node:path"
-import { ofType, type SessionEvent } from "./types.ts"
+import { ofType, type ReplyEvent, type SessionEvent } from "./types.ts"
 
 /** Wraps text in a Markdown code span that survives backticks inside it. */
 export function codeSpan(text: string): string {
@@ -35,7 +35,40 @@ function displayPath(root: string, p: string): string {
   return rel && !rel.startsWith("..") && !path.isAbsolute(rel) ? rel : p
 }
 
-export function render(events: SessionEvent[], { maxCommand = 500 } = {}): string {
+export interface RenderOptions {
+  /** Longest command text shown. */
+  maxCommand?: number
+  /** Show the Files Touched and Commands Run sections. */
+  activity?: boolean
+}
+
+function shortClock(iso: string): string {
+  return iso.slice(11, 16)
+}
+
+// The conversation in order: each prompt, then Claude's reply to it. If a
+// turn has several replies (a Stop hook made Claude continue), only the last
+// one is shown, since it was read after everything Claude wrote.
+function conversation(events: SessionEvent[]): string[] {
+  const lastReply = new Map<string, ReplyEvent>()
+  for (const e of ofType(events, "reply")) if (e.promptId) lastReply.set(e.promptId, e)
+
+  const out: string[] = []
+  for (const e of events) {
+    if (e.type === "prompt") {
+      out.push(`### ${shortClock(e.t)} — You`, "", e.text.trim(), "")
+    } else if (e.type === "reply" && (!e.promptId || lastReply.get(e.promptId) === e)) {
+      const body = e.messages?.length ? e.messages.join("\n\n") : e.text
+      out.push(`### ${shortClock(e.t)} — Claude`, "", body.trim(), "")
+    }
+  }
+  return out
+}
+
+export function render(
+  events: SessionEvent[],
+  { maxCommand = 500, activity = true }: RenderOptions = {}
+): string {
   const [start] = ofType(events, "start")
   if (!start) return ""
   const end = ofType(events, "end").at(-1)
@@ -74,23 +107,30 @@ export function render(events: SessionEvent[], { maxCommand = 500 } = {}): strin
     out.push(`**Continued:** ${carried.at} (earlier entries kept from this log)`)
   }
 
-  out.push("", "## Files Touched")
-  out.push(...(carried?.files ?? []))
-  for (const e of files) {
-    out.push(`- \`${clock(e.t)}\` ${e.verb} ${codeSpan(displayPath(start.root, e.path))}`)
+  out.push("", "## Conversation", "")
+  if (carried?.conversation) out.push(carried.conversation, "")
+  out.push(...conversation(events))
+
+  if (activity) {
+    out.push("## Files Touched")
+    out.push(...(carried?.files ?? []))
+    for (const e of files) {
+      out.push(`- \`${clock(e.t)}\` ${e.verb} ${codeSpan(displayPath(start.root, e.path))}`)
+    }
+
+    out.push("", "## Commands Run")
+    out.push(...(carried?.commands ?? []))
+    for (const e of commands) {
+      const desc = e.description ? ` — ${oneLine(e.description, 200)}` : ""
+      const tool = e.tool === "Bash" ? "" : ` (${e.tool})`
+      out.push(
+        `- \`${clock(e.t)}\`${tool} ${codeSpan(oneLine(e.command, maxCommand))}${desc}`
+      )
+    }
+    out.push("")
   }
 
-  out.push("", "## Commands Run")
-  out.push(...(carried?.commands ?? []))
-  for (const e of commands) {
-    const desc = e.description ? ` — ${oneLine(e.description, 200)}` : ""
-    const tool = e.tool === "Bash" ? "" : ` (${e.tool})`
-    out.push(
-      `- \`${clock(e.t)}\`${tool} ${codeSpan(oneLine(e.command, maxCommand))}${desc}`
-    )
-  }
-
-  out.push("", "## Session End", "")
+  out.push("## Session End", "")
   if (end) {
     out.push(`**Ended:** ${end.t}${end.reason ? ` (${end.reason})` : ""}`, "")
     if (end.gitStatus === null) {
@@ -109,9 +149,16 @@ export interface ParsedLog {
   sessionId: string
   started: string
   late: boolean
+  /** The Conversation section's Markdown, verbatim. */
+  conversation: string
   files: string[]
   commands: string[]
 }
+
+// Sections that `render` writes after the conversation. Prompts and replies
+// are free Markdown and could contain these headings too, so headings are
+// searched from the end: the real ones always come last.
+const TRAILING_SECTIONS = ["Files Touched", "Commands Run", "Session End"]
 
 function frontMatterValue(md: string, key: string): string {
   const end = md.startsWith("---\n") ? md.indexOf("\n---", 3) : -1
@@ -127,7 +174,7 @@ function frontMatterValue(md: string, key: string): string {
 }
 
 function sectionEntries(md: string, heading: string): string[] {
-  const start = md.indexOf(`\n## ${heading}\n`)
+  const start = md.lastIndexOf(`\n## ${heading}\n`)
   if (start === -1) return []
   const next = md.indexOf("\n## ", start + 1)
   return md
@@ -136,12 +183,25 @@ function sectionEntries(md: string, heading: string): string[] {
     .filter((line) => line.startsWith("- "))
 }
 
+function conversationSection(md: string): string {
+  const heading = "\n## Conversation\n"
+  const start = md.indexOf(heading)
+  if (start === -1) return ""
+  let end = md.length
+  for (const name of TRAILING_SECTIONS) {
+    const at = md.lastIndexOf(`\n## ${name}\n`)
+    if (at > start && at < end) end = at
+  }
+  return md.slice(start + heading.length, end).trim()
+}
+
 /** Reads back a log's session details and entry lines. Lines are kept verbatim. */
 export function parseLog(md: string): ParsedLog {
   return {
     sessionId: frontMatterValue(md, "session_id"),
     started: frontMatterValue(md, "started"),
     late: md.includes("(logging began mid-session)"),
+    conversation: conversationSection(md),
     files: sectionEntries(md, "Files Touched"),
     commands: sectionEntries(md, "Commands Run"),
   }

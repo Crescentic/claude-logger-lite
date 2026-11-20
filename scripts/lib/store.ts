@@ -112,7 +112,12 @@ function startEvent(env: Env, sessionId: string, cwd: string, opts: StartOptions
     start.t = existing.log.started || t
     start.late = existing.log.late
     if (opts.carry) {
-      start.carried = { at: t, files: existing.log.files, commands: existing.log.commands }
+      start.carried = {
+        at: t,
+        conversation: existing.log.conversation,
+        files: existing.log.files,
+        commands: existing.log.commands,
+      }
     }
   }
   return start

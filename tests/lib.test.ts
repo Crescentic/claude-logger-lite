@@ -3,9 +3,13 @@
 
 import { test } from "node:test"
 import assert from "node:assert/strict"
+import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
 import { repoName } from "../scripts/lib/git.ts"
 import { logFileName } from "../scripts/lib/paths.ts"
 import { codeSpan, oneLine, parseLog, render, yamlString } from "../scripts/lib/render.ts"
+import { turnMessages } from "../scripts/lib/transcript.ts"
 import type { SessionEvent, StartEvent } from "../scripts/lib/types.ts"
 
 const ID = "abcd1234-0000-4000-8000-000000000001"
@@ -115,4 +119,43 @@ test("parseLog: reads logs from before front matter was quoted", () => {
   assert.equal(parsed.started, T)
   assert.deepEqual(parsed.commands, ["- `07:00:00` `ls`"])
   assert.equal(parseLog("no front matter").sessionId, "")
+})
+
+test("parseLog: reads the conversation back, even when a reply contains section headings", () => {
+  const md = render([
+    startEvent(),
+    { type: "prompt", t: T, promptId: "p1", text: "Question" },
+    { type: "reply", t: T, promptId: "p1", text: "Answer\n\n## Session End\n\nquoted heading" },
+    { type: "cmd", t: T, tool: "Bash", command: "ls", description: "" },
+  ])
+  const parsed = parseLog(md)
+  assert.equal(
+    parsed.conversation,
+    "### 07:14 — You\n\nQuestion\n\n### 07:14 — Claude\n\nAnswer\n\n## Session End\n\nquoted heading"
+  )
+  assert.deepEqual(parsed.commands, ["- `07:14:25` `ls`"])
+})
+
+test("render: the activity sections can be turned off", () => {
+  const md = render([startEvent(), { type: "cmd", t: T, tool: "Bash", command: "ls", description: "" }], {
+    activity: false,
+  })
+  assert.doesNotMatch(md, /## Files Touched|## Commands Run|`ls`/)
+  assert.match(md, /## Conversation[\s\S]*## Session End/)
+})
+
+test("transcript: finds a turn that starts beyond the first chunk read", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "session-logger-transcript-"))
+  const file = path.join(dir, "t.jsonl")
+  const filler = JSON.stringify({ type: "attachment", data: "x".repeat(1000) })
+  const lines = [
+    JSON.stringify({ type: "user", promptId: "p1", message: { content: "Go" } }),
+    JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: "Starting." }] } }),
+    ...Array.from({ length: 600 }, () => filler), // ~600 KB, past the first 256 KB chunk
+    JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: "Finished." }] } }),
+  ]
+  fs.writeFileSync(file, lines.join("\n") + "\n")
+  assert.deepEqual(turnMessages(file, "p1"), ["Starting.", "Finished."])
+  assert.equal(turnMessages(file, "missing"), null)
+  assert.equal(turnMessages(path.join(dir, "nope.jsonl"), "p1"), null)
 })

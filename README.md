@@ -4,19 +4,21 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 A Claude Code plugin that keeps a Markdown log of each session in the project it
-ran in: which files Claude read or changed, which shell commands it ran, and
-the git status when the session ended. One file per session, written as the
-session goes, so a crashed or still-running session still has a log.
+ran in: **what you asked Claude and what Claude replied**, plus which files it
+read or changed, which shell commands it ran, and the git status when the
+session ended. One file per session, written as the session goes, so a crashed
+or still-running session still has a log.
 
 Use it to:
 
+- **Keep a record of your conversations** with Claude, per project, as plain
+  Markdown you can read, search and keep.
 - **Review what an agent did** before you commit, especially after a long or
   unattended session.
-- **Keep an audit trail** of the commands run in a repository.
 - **Hand work over**: attach a session log to a pull request so reviewers see
-  how a change was made.
+  what was asked and how the change was made.
 
-No dependencies, no network calls, no prompts or replies recorded.
+No dependencies and no network calls: everything stays on your machine.
 
 ```
 docs/sessions/logs/2026-11-13_0714_de810c3a.md
@@ -34,6 +36,17 @@ last_activity: "2026-11-13T07:31:02.118Z"
 ---
 
 # Claude Code Session: my-app
+
+## Conversation
+
+### 07:14 — You
+
+Add a login page with email and password.
+
+### 07:18 — Claude
+
+I've added `src/login.ts` with a form that validates both fields, and the
+tests pass.
 
 ## Files Touched
 - `07:14:30` read `package.json`
@@ -89,6 +102,8 @@ Set these as environment variables, or in the `env` block of
 
 | Variable | Default | What it does |
 | --- | --- | --- |
+| `SESSION_LOGGER_REPLIES` | `final` | `final` keeps Claude's final message for each turn. `all` keeps every message Claude wrote during the turn, such as "Let me check the tests" before running them. |
+| `SESSION_LOGGER_ACTIVITY` | on | Set to `0` to log only the conversation: no **Files Touched** or **Commands Run**. |
 | `SESSION_LOGGER_DIR` | `docs/sessions/logs` | Where logs go. Relative paths are from the git root (or the working directory outside git). |
 | `SESSION_LOGGER_GITIGNORE` | on | The log folder gets a `.gitignore` holding `*`, so logs stay out of commits. Set to `0` to commit them. |
 | `SESSION_LOGGER_MAX_COMMAND` | `500` | Longest command text kept, in characters. |
@@ -96,26 +111,48 @@ Set these as environment variables, or in the `env` block of
 
 ## What it records, and what it doesn't
 
+- **Your prompts:** everything you type to Claude, word for word.
+- **Claude's replies:** the final message of each turn, or every message with
+  `SESSION_LOGGER_REPLIES=all`. Replies are kept as Claude wrote them, in
+  Markdown.
 - **Files:** `Read`, `Write`, `Edit`, `MultiEdit`, `NotebookEdit`. Paths inside
   the project are shown relative to its root.
 - **Commands:** `Bash` and `PowerShell`, with Claude's description of each.
-- **Not recorded:** your prompts, Claude's replies, tool output, searches
-  (`Grep`, `Glob`), web fetches, MCP tools, or tool calls that failed.
+- **Not recorded:** file contents, tool output, Claude's thinking, subagents'
+  messages, searches (`Grep`, `Glob`), web fetches, MCP tools, or tool calls
+  that failed.
 
-Commands are written as Claude ran them, so a token pasted into a command lands
-in the log. That is why the log folder ignores itself in git by default.
+**Logs can contain secrets.** Anything you paste into a prompt, anything
+Claude repeats in a reply, and any token in a command lands in the log as is.
+That is why the log folder ignores itself in git by default. Copies are also
+kept in `~/.claude/session-logger/sessions/` for 30 days (see below).
 
 ## How it works
 
-Four hooks call `scripts/hook.mjs`, which loads `scripts/logger.ts`: `SessionStart`, `PostToolUse` (for the
-tools above), `Stop` (after each reply, to update `last_activity`) and
-`SessionEnd`. Each event is appended to a small file in
+Five hooks call `scripts/hook.mjs`, which loads `scripts/logger.ts`:
+
+| Hook | What it records |
+| --- | --- |
+| `SessionStart` | Session details: folder, repo, branch |
+| `UserPromptSubmit` | Your prompt |
+| `PostToolUse` | Files touched and commands run (the tools above) |
+| `Stop` | Claude's reply when it finishes a turn |
+| `SessionEnd` | Final git status |
+
+Claude's final message comes straight from the `Stop` hook. With
+`SESSION_LOGGER_REPLIES=all`, the turn's other messages are read from the
+session transcript Claude Code keeps. Its format isn't a documented interface,
+so if a Claude Code update changes it, the log falls back to the final message.
+
+Each event is appended to a small file in
 `~/.claude/session-logger/sessions/`, and the Markdown log is rebuilt from
 it, so hooks that fire at once (parallel tool calls) don't lose entries. Those
-event files are deleted after 30 days.
+event files are deleted after 30 days without activity.
 
 - A session that started before the plugin was installed gets a log from its
-  first tracked tool call, marked "logging began mid-session".
+  first prompt or tracked tool call, marked "logging began mid-session".
+- If Claude is interrupted before it finishes a turn, the prompt is logged
+  without a reply.
 - When a session that already has a log starts again under the same session
   id (after `/compact`, for example), it keeps writing to that log, and the
   restart is listed under **Restarted**. A command that starts a new session

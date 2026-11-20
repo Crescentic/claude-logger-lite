@@ -5,6 +5,7 @@ import path from "node:path"
 import { isInside, withLock, writeFileAtomic } from "./files.ts"
 import { debugLog } from "./paths.ts"
 import { render } from "./render.ts"
+import { readSettings } from "./settings.ts"
 import { readEvents } from "./store.ts"
 import { ofType, type Env } from "./types.ts"
 
@@ -20,8 +21,8 @@ export function writeLog(env: Env, file: string): void {
       debugLog(env, { level: "SKIP", reason: "project folder no longer exists", session_id: start.sessionId })
       return
     }
-    const maxCommand = Number(env.SESSION_LOGGER_MAX_COMMAND) || 500
+    const { maxCommand, activity } = readSettings(env)
     fs.mkdirSync(path.dirname(start.log), { recursive: true })
-    writeFileAtomic(start.log, render(events, { maxCommand }))
+    writeFileAtomic(start.log, render(events, { maxCommand, activity }))
   })
 }

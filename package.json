@@ -3,7 +3,7 @@
   "version": "0.2.0",
   "private": true,
   "type": "module",
-  "description": "Claude Code plugin that writes a Markdown log of each session.",
+  "description": "Claude Code plugin that writes a Markdown log of each session: prompts, replies, files and commands.",
   "scripts": {
     "test": "node --test",
     "typecheck": "tsc -p .",

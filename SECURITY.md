@@ -1,8 +1,9 @@
 # Security policy
 
-session-logger writes the shell commands Claude runs to disk, and a command can
-contain a token or password. We treat anything that leaks those logs, or writes
-them somewhere the user didn't expect, as a security issue.
+session-logger writes your prompts, Claude's replies and the shell commands
+Claude runs to disk, and any of them can contain a token or password. We treat
+anything that leaks those logs, or writes them somewhere the user didn't
+expect, as a security issue.
 
 ## Reporting a vulnerability
 
@@ -26,5 +27,6 @@ Only the latest release gets fixes.
 
 ## Out of scope
 
-- Secrets that appear in a log because Claude ran a command containing them.
-  That is documented behaviour; the log folder ignores itself in git by default.
+- Secrets that appear in a log because they were in a prompt, a reply or a
+  command. That is documented behaviour; the log folder ignores itself in git
+  by default.
