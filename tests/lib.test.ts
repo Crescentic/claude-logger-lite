@@ -13,6 +13,7 @@ import { turnMessages } from "../scripts/lib/transcript.ts"
 import type { SessionEvent, StartEvent } from "../scripts/lib/types.ts"
 
 const ID = "abcd1234-0000-4000-8000-000000000001"
+const FULL = { mode: "full" } as const
 const T = "2026-11-13T07:14:25.937Z"
 
 function startEvent(overrides: Partial<StartEvent> = {}): StartEvent {
@@ -63,7 +64,7 @@ test("render: nothing to render without a start event", () => {
 })
 
 test("render: front matter quotes values YAML would otherwise misread", () => {
-  const md = render([startEvent({ cwd: "/work/a: b", root: "/work/a: b", branch: "#12-fix" })])
+  const md = render([startEvent({ cwd: "/work/a: b", root: "/work/a: b", branch: "#12-fix" })], FULL)
   assert.match(md, /^git_branch: "#12-fix"$/m)
   assert.match(md, /^cwd: "\/work\/a: b"$/m)
   assert.match(md, /^ended: ""$/m)
@@ -75,24 +76,26 @@ test("render: commands from other shells name the tool, long ones are cut", () =
     { type: "cmd", t: T, tool: "PowerShell", command: "Get-ChildItem", description: "" },
     { type: "cmd", t: T, tool: "Bash", command: "x".repeat(50), description: "" },
   ]
-  const md = render(events, { maxCommand: 20 })
+  const md = render(events, { ...FULL, maxCommand: 20 })
   assert.match(md, /\(PowerShell\) `Get-ChildItem`/)
   assert.match(md, /`x{19}…`/)
 })
 
 test("render: an unreadable git status says why, an empty one says clean", () => {
   const end = { type: "end", t: T, reason: "" } as const
-  const unavailable = render([startEvent(), { ...end, gitStatus: null, gitError: "git was not found" }])
+  const unavailable = render([startEvent(), { ...end, gitStatus: null, gitError: "git was not found" }], FULL)
   assert.match(unavailable, /\*\*Final git status:\*\* unavailable \(git was not found\)/)
-  const clean = render([startEvent(), { ...end, gitStatus: "" }])
+  const clean = render([startEvent(), { ...end, gitStatus: "" }], FULL)
   assert.match(clean, /```\nclean\n```/)
+  const notRun = render([startEvent(), end], FULL)
+  assert.match(notRun, /\*\*Final git status:\*\* not recorded/)
 })
 
 test("render: carried entries come before new ones", () => {
   const md = render([
     startEvent({ carried: { at: T, files: ["- `07:00:00` read `old.ts`"], commands: ["- `07:00:01` `echo old`"] } }),
     { type: "cmd", t: T, tool: "Bash", command: "echo new", description: "" },
-  ])
+  ], FULL)
   assert.match(md, /\*\*Continued:\*\* /)
   assert.match(md, /read `old\.ts`/)
   assert.match(md, /`echo old`\n- `07:14:25` `echo new`/)
@@ -103,7 +106,7 @@ test("parseLog: reads back what render wrote", () => {
     startEvent({ late: true }),
     { type: "file", t: T, tool: "Read", verb: "read", path: "/work/app/a.ts" },
     { type: "cmd", t: T, tool: "Bash", command: "npm test", description: "" },
-  ])
+  ], FULL)
   const parsed = parseLog(md)
   assert.equal(parsed.sessionId, ID)
   assert.equal(parsed.started, T)
@@ -127,7 +130,7 @@ test("parseLog: reads the conversation back, even when a reply contains section 
     { type: "prompt", t: T, promptId: "p1", text: "Question" },
     { type: "reply", t: T, promptId: "p1", text: "Answer\n\n## Session End\n\nquoted heading" },
     { type: "cmd", t: T, tool: "Bash", command: "ls", description: "" },
-  ])
+  ], FULL)
   const parsed = parseLog(md)
   assert.equal(
     parsed.conversation,
@@ -136,12 +139,57 @@ test("parseLog: reads the conversation back, even when a reply contains section 
   assert.deepEqual(parsed.commands, ["- `07:14:25` `ls`"])
 })
 
-test("render: the activity sections can be turned off", () => {
-  const md = render([startEvent(), { type: "cmd", t: T, tool: "Bash", command: "ls", description: "" }], {
-    activity: false,
-  })
-  assert.doesNotMatch(md, /## Files Touched|## Commands Run|`ls`/)
-  assert.match(md, /## Conversation[\s\S]*## Session End/)
+test("parseLog: reads the conversation layout back, headings and all", () => {
+  const reply = "Answer\n\n## Commands Run\n- `07:00:00` `not a command`\n\n## Session End"
+  const md = render([
+    startEvent({ late: true }),
+    { type: "prompt", t: T, promptId: "p1", text: "Question mentioning logging began mid-session" },
+    { type: "reply", t: T, promptId: "p1", text: reply },
+  ])
+  const parsed = parseLog(md)
+  assert.equal(parsed.sessionId, ID)
+  assert.equal(parsed.late, true)
+  assert.equal(
+    parsed.conversation,
+    `### 07:14 — You\n\nQuestion mentioning logging began mid-session\n\n### 07:14 — Claude\n\n${reply}`
+  )
+  assert.deepEqual(parsed.commands, [], "a reply's text isn't read as commands")
+
+  const early = render([startEvent(), { type: "prompt", t: T, promptId: "p1", text: "logging began mid-session" }])
+  assert.equal(parseLog(early).late, false, "only the note above the turns counts")
+})
+
+test("render: the default layout is only the conversation", () => {
+  const md = render([
+    startEvent({ late: true }),
+    { type: "prompt", t: T, promptId: "p1", text: "Question" },
+    { type: "cmd", t: T, tool: "Bash", command: "ls", description: "" },
+    { type: "reply", t: T, promptId: "p1", text: "Answer" },
+    { type: "end", t: T, reason: "", gitStatus: "" },
+  ])
+  assert.equal(
+    md,
+    [
+      "---",
+      `session_id: "${ID}"`,
+      `started: "${T}"`,
+      `ended: "${T}"`,
+      "---",
+      "",
+      "# Claude Code Session: app",
+      "",
+      "_Logging began mid-session._",
+      "",
+      "### 07:14 — You",
+      "",
+      "Question",
+      "",
+      "### 07:14 — Claude",
+      "",
+      "Answer",
+      "",
+    ].join("\n")
+  )
 })
 
 test("transcript: finds a turn that starts beyond the first chunk read", () => {

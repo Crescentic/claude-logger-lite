@@ -2,7 +2,10 @@
 // clock, so it can be unit tested directly.
 
 import path from "node:path"
-import { ofType, type ReplyEvent, type SessionEvent } from "./types.ts"
+import type { LogMode } from "./settings.ts"
+import { ofType, type ReplyEvent, type SessionEvent, type StartEvent } from "./types.ts"
+
+const LATE_NOTE = "Logging began mid-session"
 
 /** Wraps text in a Markdown code span that survives backticks inside it. */
 export function codeSpan(text: string): string {
@@ -38,8 +41,8 @@ function displayPath(root: string, p: string): string {
 export interface RenderOptions {
   /** Longest command text shown. */
   maxCommand?: number
-  /** Show the Files Touched and Commands Run sections. */
-  activity?: boolean
+  /** `conversation` (the default) or `full`. */
+  mode?: LogMode
 }
 
 function shortClock(iso: string): string {
@@ -65,17 +68,46 @@ function conversation(events: SessionEvent[]): string[] {
   return out
 }
 
-export function render(
-  events: SessionEvent[],
-  { maxCommand = 500, activity = true }: RenderOptions = {}
-): string {
-  const [start] = ofType(events, "start")
-  if (!start) return ""
+function restartNotes(start: StartEvent, events: SessionEvent[]): string[] {
+  const out: string[] = []
+  const resumes = ofType(events, "resume")
+  if (resumes.length) {
+    const list = resumes.map((e) => `${e.t}${e.source ? ` (${e.source})` : ""}`)
+    out.push(`**Restarted:** ${list.join(", ")}`)
+  }
+  if (start.carried) {
+    out.push(`**Continued:** ${start.carried.at} (earlier entries kept from this log)`)
+  }
+  return out
+}
+
+// The default log: front matter, a title, then the turns. Nothing else, so
+// the file reads as the conversation.
+function renderConversation(start: StartEvent, events: SessionEvent[]): string {
+  const end = ofType(events, "end").at(-1)
+  const out = [
+    "---",
+    `session_id: ${yamlString(start.sessionId)}`,
+    `started: ${yamlString(start.t)}`,
+    `ended: ${yamlString(end ? end.t : "")}`,
+    "---",
+    "",
+    `# Claude Code Session: ${path.basename(start.root)}`,
+    "",
+  ]
+  const notes = restartNotes(start, events)
+  if (start.late) notes.unshift(`_${LATE_NOTE}._`)
+  if (notes.length) out.push(notes.join("  \n"), "")
+  if (start.carried?.conversation) out.push(start.carried.conversation, "")
+  out.push(...conversation(events))
+  return out.join("\n").trimEnd() + "\n"
+}
+
+function renderFull(start: StartEvent, events: SessionEvent[], maxCommand: number): string {
   const end = ofType(events, "end").at(-1)
   const last = events.at(-1) ?? start
   const files = ofType(events, "file")
   const commands = ofType(events, "cmd")
-  const resumes = ofType(events, "resume")
   const project = path.basename(start.root)
   const repoLine = start.repo
     ? `${start.repo}${start.branch ? ` (${start.branch})` : ""}`
@@ -94,46 +126,37 @@ export function render(
     "",
     `# Claude Code Session: ${project}`,
     "",
-    `**Started:** ${start.t}${start.late ? " (logging began mid-session)" : ""}`,
+    `**Started:** ${start.t}${start.late ? ` (${LATE_NOTE.toLowerCase()})` : ""}`,
     `**Working dir:** ${codeSpan(start.cwd)}`,
     `**Repo:** ${repoLine}`,
+    ...restartNotes(start, events),
   ]
-  if (resumes.length) {
-    const list = resumes.map((e) => `${e.t}${e.source ? ` (${e.source})` : ""}`)
-    out.push(`**Restarted:** ${list.join(", ")}`)
-  }
   const carried = start.carried
-  if (carried) {
-    out.push(`**Continued:** ${carried.at} (earlier entries kept from this log)`)
-  }
 
   out.push("", "## Conversation", "")
   if (carried?.conversation) out.push(carried.conversation, "")
   out.push(...conversation(events))
 
-  if (activity) {
-    out.push("## Files Touched")
-    out.push(...(carried?.files ?? []))
-    for (const e of files) {
-      out.push(`- \`${clock(e.t)}\` ${e.verb} ${codeSpan(displayPath(start.root, e.path))}`)
-    }
-
-    out.push("", "## Commands Run")
-    out.push(...(carried?.commands ?? []))
-    for (const e of commands) {
-      const desc = e.description ? ` — ${oneLine(e.description, 200)}` : ""
-      const tool = e.tool === "Bash" ? "" : ` (${e.tool})`
-      out.push(
-        `- \`${clock(e.t)}\`${tool} ${codeSpan(oneLine(e.command, maxCommand))}${desc}`
-      )
-    }
-    out.push("")
+  out.push("## Files Touched")
+  out.push(...(carried?.files ?? []))
+  for (const e of files) {
+    out.push(`- \`${clock(e.t)}\` ${e.verb} ${codeSpan(displayPath(start.root, e.path))}`)
   }
 
-  out.push("## Session End", "")
+  out.push("", "## Commands Run")
+  out.push(...(carried?.commands ?? []))
+  for (const e of commands) {
+    const desc = e.description ? ` — ${oneLine(e.description, 200)}` : ""
+    const tool = e.tool === "Bash" ? "" : ` (${e.tool})`
+    out.push(`- \`${clock(e.t)}\`${tool} ${codeSpan(oneLine(e.command, maxCommand))}${desc}`)
+  }
+
+  out.push("", "## Session End", "")
   if (end) {
     out.push(`**Ended:** ${end.t}${end.reason ? ` (${end.reason})` : ""}`, "")
-    if (end.gitStatus === null) {
+    if (end.gitStatus === undefined) {
+      out.push("**Final git status:** not recorded (the session ended in conversation mode)")
+    } else if (end.gitStatus === null) {
       out.push(`**Final git status:** unavailable (${end.gitError || "unknown reason"})`)
     } else {
       out.push("**Final git status:**", "```", end.gitStatus || "clean", "```")
@@ -142,6 +165,15 @@ export function render(
     out.push(`_Not ended yet. Last activity: ${last.t}_`)
   }
   return out.join("\n") + "\n"
+}
+
+export function render(
+  events: SessionEvent[],
+  { maxCommand = 500, mode = "conversation" }: RenderOptions = {}
+): string {
+  const [start] = ofType(events, "start")
+  if (!start) return ""
+  return mode === "full" ? renderFull(start, events, maxCommand) : renderConversation(start, events)
 }
 
 /** What `parseLog` can recover from a log that `render` wrote. */
@@ -155,7 +187,7 @@ export interface ParsedLog {
   commands: string[]
 }
 
-// Sections that `render` writes after the conversation. Prompts and replies
+// Sections the full log writes after the conversation. Prompts and replies
 // are free Markdown and could contain these headings too, so headings are
 // searched from the end: the real ones always come last.
 const TRAILING_SECTIONS = ["Files Touched", "Commands Run", "Session End"]
@@ -173,6 +205,36 @@ function frontMatterValue(md: string, key: string): string {
   }
 }
 
+/**
+ * Splits a log into the part before the conversation (front matter, title,
+ * notes), the conversation itself, and what follows it (the full log's
+ * activity sections). Works on both layouts, and on logs from before the
+ * conversation was recorded.
+ */
+function splitLog(md: string): { header: string; conversation: string; rest: string } {
+  const title = md.indexOf("\n# ")
+  if (title === -1) return { header: md, conversation: "", rest: md }
+  const heading = "\n## Conversation\n"
+  const headingAt = md.indexOf(heading, title)
+  const firstTurn = md.indexOf("\n### ", title)
+
+  if (headingAt !== -1 && (firstTurn === -1 || headingAt < firstTurn)) {
+    // Full layout: the conversation runs up to the first trailing section.
+    const start = headingAt + heading.length
+    let end = md.length
+    for (const name of TRAILING_SECTIONS) {
+      const at = md.lastIndexOf(`\n## ${name}\n`)
+      if (at >= start - 1 && at < end) end = at
+    }
+    return { header: md.slice(0, headingAt), conversation: md.slice(start, end).trim(), rest: md.slice(end) }
+  }
+  if (firstTurn !== -1) {
+    // Conversation layout: every turn to the end of the file is conversation.
+    return { header: md.slice(0, firstTurn), conversation: md.slice(firstTurn + 1).trim(), rest: "" }
+  }
+  return { header: md, conversation: "", rest: md }
+}
+
 function sectionEntries(md: string, heading: string): string[] {
   const start = md.lastIndexOf(`\n## ${heading}\n`)
   if (start === -1) return []
@@ -183,26 +245,15 @@ function sectionEntries(md: string, heading: string): string[] {
     .filter((line) => line.startsWith("- "))
 }
 
-function conversationSection(md: string): string {
-  const heading = "\n## Conversation\n"
-  const start = md.indexOf(heading)
-  if (start === -1) return ""
-  let end = md.length
-  for (const name of TRAILING_SECTIONS) {
-    const at = md.lastIndexOf(`\n## ${name}\n`)
-    if (at > start && at < end) end = at
-  }
-  return md.slice(start + heading.length, end).trim()
-}
-
 /** Reads back a log's session details and entry lines. Lines are kept verbatim. */
 export function parseLog(md: string): ParsedLog {
+  const { header, conversation, rest } = splitLog(md)
   return {
     sessionId: frontMatterValue(md, "session_id"),
     started: frontMatterValue(md, "started"),
-    late: md.includes("(logging began mid-session)"),
-    conversation: conversationSection(md),
-    files: sectionEntries(md, "Files Touched"),
-    commands: sectionEntries(md, "Commands Run"),
+    late: header.toLowerCase().includes(LATE_NOTE.toLowerCase()),
+    conversation,
+    files: sectionEntries(rest, "Files Touched"),
+    commands: sectionEntries(rest, "Commands Run"),
   }
 }

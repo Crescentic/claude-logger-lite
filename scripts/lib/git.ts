@@ -43,10 +43,19 @@ export function repoName(remoteUrl: string): string {
   return match?.[1] ?? ""
 }
 
-export function projectInfo(cwd: string): { root: string; repo: string; branch: string } {
+/**
+ * The project root (the git root, or `cwd` outside git), which is where logs
+ * go. With `details: false` it skips the repo and branch lookups.
+ */
+export function projectInfo(
+  cwd: string,
+  { details = true }: { details?: boolean } = {}
+): { root: string; repo: string; branch: string } {
   const top = git(cwd, ["rev-parse", "--show-toplevel"])
+  const root = path.resolve(top || cwd)
+  if (!details) return { root, repo: "", branch: "" }
   return {
-    root: path.resolve(top || cwd),
+    root,
     repo: repoName(git(cwd, ["remote", "get-url", "origin"])),
     branch:
       git(cwd, ["branch", "--show-current"]) ||

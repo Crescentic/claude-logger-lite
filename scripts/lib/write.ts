@@ -21,8 +21,8 @@ export function writeLog(env: Env, file: string): void {
       debugLog(env, { level: "SKIP", reason: "project folder no longer exists", session_id: start.sessionId })
       return
     }
-    const { maxCommand, activity } = readSettings(env)
+    const { maxCommand, mode } = readSettings(env)
     fs.mkdirSync(path.dirname(start.log), { recursive: true })
-    writeFileAtomic(start.log, render(events, { maxCommand, activity }))
+    writeFileAtomic(start.log, render(events, { maxCommand, mode }))
   })
 }

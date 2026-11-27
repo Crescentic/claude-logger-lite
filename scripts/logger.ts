@@ -3,9 +3,9 @@
 // `hook.mjs` calls `run()` with the event name and the hook's JSON input:
 //   start   SessionStart       session details
 //   prompt  UserPromptSubmit   what the user typed
-//   tool    PostToolUse        files touched and commands run
+//   tool    PostToolUse        files touched and commands run (full mode)
 //   stop    Stop               Claude's reply at the end of a turn
-//   end     SessionEnd         final git status
+//   end     SessionEnd         end time, and the final git status (full mode)
 // It must never block or break a session, so every failure is swallowed and
 // noted in the debug log. It must also print nothing: UserPromptSubmit output
 // would be added to Claude's context.
@@ -114,7 +114,7 @@ export function handle(event: string | undefined, input: HookInput, env: Env): v
   }
 
   if (event === "tool") {
-    if (!settings.activity) return
+    if (settings.mode !== "full") return // hook.mjs normally stops these sooner.
     const entry = toolEvent(input)
     if (!entry) return
     const file = ensureSession(env, session, { late: true })?.file
@@ -137,12 +137,14 @@ export function handle(event: string | undefined, input: HookInput, env: Env): v
     const file = ensureSession(env, session, { late: true })?.file
     if (!file) return
     const [start] = ofType(readEvents(file), "start")
-    appendEvent(file, {
-      type: "end",
-      t: new Date().toISOString(),
-      reason: input.reason ?? "",
-      ...(start ? finalStatus(start.root) : { gitStatus: null, gitError: "session details missing" }),
-    })
+    const t = new Date().toISOString()
+    const reason = input.reason ?? ""
+    if (settings.mode !== "full") {
+      appendEvent(file, { type: "end", t, reason })
+    } else {
+      const status = start ? finalStatus(start.root) : { gitStatus: null, gitError: "session details missing" }
+      appendEvent(file, { type: "end", t, reason, ...status })
+    }
     writeLog(env, file)
     debugLog(env, { level: "END", session_id: id, file: start?.log })
     return

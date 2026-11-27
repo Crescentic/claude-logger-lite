@@ -8,6 +8,7 @@ import { isDirectory, withLock, writeFileAtomic } from "./files.ts"
 import { projectInfo } from "./git.ts"
 import { debugLog, eventsPath, logDir, logFileName, stateDir } from "./paths.ts"
 import { parseLog, type ParsedLog } from "./render.ts"
+import { logMode } from "./settings.ts"
 import {
   errorCode,
   ofType,
@@ -88,7 +89,8 @@ interface StartOptions {
 }
 
 function startEvent(env: Env, sessionId: string, cwd: string, opts: StartOptions): StartEvent {
-  const { root, repo, branch } = projectInfo(cwd)
+  // The repo and branch are only shown in full mode, so don't ask git for them otherwise.
+  const { root, repo, branch } = projectInfo(cwd, { details: logMode(env) === "full" })
   const t = new Date().toISOString()
   const dir = logDir(env, root)
   const start: StartEvent = {

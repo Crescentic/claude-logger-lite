@@ -2,20 +2,31 @@
 
 import type { Env } from "./types.ts"
 
+/**
+ * What a log holds. `conversation`: your prompts and Claude's replies.
+ * `full`: those, plus files touched, commands run and the final git status.
+ */
+export type LogMode = "conversation" | "full"
+
 export type ReplyMode = "final" | "all"
 
 export interface Settings {
-  /** Record files touched and commands run (`SESSION_LOGGER_ACTIVITY`, default on). */
-  activity: boolean
+  /** `SESSION_LOGGER_MODE`, default "conversation". */
+  mode: LogMode
   /** Which of Claude's text to keep per turn (`SESSION_LOGGER_REPLIES`, default "final"). */
   replies: ReplyMode
   /** Longest command text kept in the log (`SESSION_LOGGER_MAX_COMMAND`, default 500). */
   maxCommand: number
 }
 
+/** Kept in step with the check in hook.mjs, which skips tool hooks early. */
+export function logMode(env: Env): LogMode {
+  return env.SESSION_LOGGER_MODE === "full" ? "full" : "conversation"
+}
+
 export function readSettings(env: Env): Settings {
   return {
-    activity: env.SESSION_LOGGER_ACTIVITY !== "0",
+    mode: logMode(env),
     replies: env.SESSION_LOGGER_REPLIES === "all" ? "all" : "final",
     maxCommand: Number(env.SESSION_LOGGER_MAX_COMMAND) || 500,
   }

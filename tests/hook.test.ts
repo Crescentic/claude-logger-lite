@@ -19,7 +19,9 @@ interface Sandbox {
   env: Env
 }
 
-function sandbox(): Sandbox {
+// Most tests here cover the full log (files, commands, git status). Pass
+// "conversation" for the default.
+function sandbox(mode: "full" | "conversation" = "full"): Sandbox {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), "session-logger-"))
   const config = path.join(base, "config")
   const project = path.join(base, "project")
@@ -27,6 +29,9 @@ function sandbox(): Sandbox {
   const env: Env = { ...process.env, CLAUDE_CONFIG_DIR: config }
   delete env.SESSION_LOGGER_DIR
   delete env.SESSION_LOGGER_DISABLE
+  delete env.SESSION_LOGGER_REPLIES
+  if (mode === "full") env.SESSION_LOGGER_MODE = "full"
+  else delete env.SESSION_LOGGER_MODE
   return { base, config, project, env }
 }
 
@@ -68,6 +73,12 @@ function section(md: string, heading: string): string {
   const start = md.indexOf(`## ${heading}`)
   const next = md.indexOf("\n## ", start + 1)
   return md.slice(start, next === -1 ? undefined : next)
+}
+
+// The turns of a conversation-layout log: everything from the first "### ".
+function turnsOf(md: string): string {
+  const start = md.indexOf("\n### ")
+  return start === -1 ? "" : md.slice(start + 1)
 }
 
 const ID = "abcd1234-0000-4000-8000-000000000001"
@@ -327,7 +338,7 @@ function turnEntries(promptId: string, prompt: string, texts: string[]): object[
 }
 
 test("prompts and Claude's final replies are logged as alternating turns", () => {
-  const box = sandbox()
+  const box = sandbox("conversation")
   const base = { session_id: ID, cwd: box.project }
   hook(box, "start", base)
   hook(box, "prompt", { ...base, prompt_id: "p1", prompt: "Add a login page." })
@@ -337,7 +348,7 @@ test("prompts and Claude's final replies are logged as alternating turns", () =>
   hook(box, "stop", { ...base, prompt_id: "p2", last_assistant_message: "Added tests." })
 
   const [md = ""] = logs(box)
-  const convo = section(md, "Conversation")
+  const convo = turnsOf(md)
   const turns = [
     "### \\d\\d:\\d\\d — You\\n\\nAdd a login page\\.",
     "### \\d\\d:\\d\\d — Claude\\n\\nI added `src/login\\.tsx`\\.",
@@ -345,12 +356,11 @@ test("prompts and Claude's final replies are logged as alternating turns", () =>
     "### \\d\\d:\\d\\d — Claude\\n\\nAdded tests\\.",
   ]
   assert.match(convo, new RegExp(turns.join("\\n\\n")))
-  assert.match(section(md, "Commands Run"), /npm test/, "activity is still logged by default")
 })
 
 test("by default only the final message is kept; SESSION_LOGGER_REPLIES=all keeps every message", () => {
   for (const mode of ["final", "all"]) {
-    const box = sandbox()
+    const box = sandbox("conversation")
     const base = { session_id: ID, cwd: box.project }
     const transcript = writeTranscript(box, [
       ...turnEntries("earlier", "Earlier question", ["Earlier answer"]),
@@ -365,7 +375,7 @@ test("by default only the final message is kept; SESSION_LOGGER_REPLIES=all keep
       env
     )
 
-    const convo = section(logs(box)[0] ?? "", "Conversation")
+    const convo = turnsOf(logs(box)[0] ?? "")
     assert.match(convo, /The build passes\./)
     assert.doesNotMatch(convo, /subagent chatter|Earlier answer/)
     if (mode === "all") assert.match(convo, /— Claude\n\nLet me run the build\.\n\nThe build passes\./)
@@ -374,46 +384,86 @@ test("by default only the final message is kept; SESSION_LOGGER_REPLIES=all keep
 })
 
 test("without last_assistant_message, the final reply is read from the transcript", () => {
-  const box = sandbox()
+  const box = sandbox("conversation")
   const base = { session_id: ID, cwd: box.project }
   const transcript = writeTranscript(box, turnEntries(PROMPT_ID, "Hi", ["Working on it.", "Done."]))
   hook(box, "prompt", { ...base, prompt_id: PROMPT_ID, prompt: "Hi" })
   hook(box, "stop", { ...base, prompt_id: PROMPT_ID, transcript_path: transcript })
-  const convo = section(logs(box)[0] ?? "", "Conversation")
+  const convo = turnsOf(logs(box)[0] ?? "")
   assert.match(convo, /— Claude\n\nDone\./)
   assert.doesNotMatch(convo, /Working on it/)
 })
 
 test("when a turn continues past a Stop, only its last reply is shown", () => {
-  const box = sandbox()
+  const box = sandbox("conversation")
   const base = { session_id: ID, cwd: box.project }
   hook(box, "prompt", { ...base, prompt_id: "p1", prompt: "Fix it." })
   hook(box, "stop", { ...base, prompt_id: "p1", last_assistant_message: "Fixed, I think." })
   hook(box, "stop", { ...base, prompt_id: "p1", stop_hook_active: true, last_assistant_message: "Fixed and tested." })
-  const convo = section(logs(box)[0] ?? "", "Conversation")
+  const convo = turnsOf(logs(box)[0] ?? "")
   assert.match(convo, /Fixed and tested\./)
   assert.doesNotMatch(convo, /Fixed, I think/)
 })
 
-test("SESSION_LOGGER_ACTIVITY=0 logs only the conversation", () => {
-  const box = sandbox()
+test("by default the log is only the conversation: no files, commands or git", () => {
+  const box = sandbox("conversation")
+  if (HAS_GIT) {
+    spawnSync("git", ["init", "-q"], { cwd: box.project })
+    spawnSync("git", ["remote", "add", "origin", "git@github.com:acme/app.git"], { cwd: box.project })
+  }
   const base = { session_id: ID, cwd: box.project }
-  const env = { SESSION_LOGGER_ACTIVITY: "0" }
-  hook(box, "start", base, env)
-  hook(box, "prompt", { ...base, prompt_id: "p1", prompt: "List files." }, env)
-  hook(box, "tool", bash(box, "ls"), env)
-  hook(box, "stop", { ...base, prompt_id: "p1", last_assistant_message: "Here they are." }, env)
-  hook(box, "end", base, env)
+  hook(box, "start", base)
+  hook(box, "prompt", { ...base, prompt_id: "p1", prompt: "List files." })
+  hook(box, "tool", bash(box, "ls"))
+  hook(box, "tool", { ...base, tool_name: "Read", tool_input: { file_path: path.join(box.project, "a.ts") } })
+  hook(box, "stop", { ...base, prompt_id: "p1", last_assistant_message: "Here they are." })
+  hook(box, "end", { ...base, reason: "prompt_input_exit" })
 
   const [md = ""] = logs(box)
-  assert.match(md, /Here they are\./)
-  assert.doesNotMatch(md, /## Files Touched|## Commands Run/)
-  assert.doesNotMatch(fs.readFileSync(eventFile(box), "utf8"), /"type":"cmd"/, "commands aren't stored either")
-  assert.match(md, /## Session End/)
+  assert.match(md, /^# Claude Code Session: project\n\n### \d\d:\d\d — You\n\nList files\.\n\n### \d\d:\d\d — Claude\n\nHere they are\.\n$/m)
+  assert.match(md, /^ended: "\d{4}-/m)
+  assert.doesNotMatch(md, /^## |`ls`|a\.ts|git|Repo/m)
+
+  const events = fs.readFileSync(eventFile(box), "utf8")
+  assert.doesNotMatch(events, /"type":"(cmd|file)"/, "tool calls aren't stored")
+  assert.doesNotMatch(events, /gitStatus|acme/, "git isn't asked for repo, branch or status")
+})
+
+test("switching to the full log mid-session keeps the conversation so far", () => {
+  const box = sandbox("conversation")
+  const base = { session_id: ID, cwd: box.project }
+  const full = { SESSION_LOGGER_MODE: "full" }
+  hook(box, "prompt", { ...base, prompt_id: "p1", prompt: "First question" })
+  hook(box, "tool", bash(box, "echo skipped"))
+  hook(box, "stop", { ...base, prompt_id: "p1", last_assistant_message: "First answer" })
+  hook(box, "tool", bash(box, "echo kept"), full)
+  hook(box, "end", base, full)
+
+  const [md = ""] = logs(box)
+  assert.match(section(md, "Conversation"), /First question[\s\S]*First answer/)
+  assert.match(section(md, "Commands Run"), /echo kept/)
+  assert.doesNotMatch(md, /echo skipped/)
+})
+
+test("a full log whose event file is gone carries its conversation into the default layout", () => {
+  const box = sandbox()
+  const base = { session_id: ID, cwd: box.project }
+  hook(box, "prompt", { ...base, prompt_id: "p1", prompt: "First question" })
+  hook(box, "tool", bash(box, "echo before"))
+  hook(box, "stop", { ...base, prompt_id: "p1", last_assistant_message: "First answer" })
+  fs.rmSync(eventFile(box))
+  const conversation = { SESSION_LOGGER_MODE: "conversation" }
+  hook(box, "prompt", { ...base, prompt_id: "p2", prompt: "Second question" }, conversation)
+
+  const all = logs(box)
+  assert.equal(all.length, 1)
+  const md = all[0] ?? ""
+  assert.match(md, /\*\*Continued:\*\* .*\n\n### \d\d:\d\d — You\n\nFirst question[\s\S]*First answer[\s\S]*Second question\n$/)
+  assert.doesNotMatch(md, /^## |echo before/m)
 })
 
 test("a session whose event file is gone keeps its earlier conversation", () => {
-  const box = sandbox()
+  const box = sandbox("conversation")
   const base = { session_id: ID, cwd: box.project }
   hook(box, "prompt", { ...base, prompt_id: "p1", prompt: "First question" })
   hook(box, "stop", {

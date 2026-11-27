@@ -109,8 +109,11 @@ export interface EndEvent {
   type: "end"
   t: string
   reason: string
-  /** `git status --short`: "" when clean, `null` when it couldn't be read. */
-  gitStatus: string | null
+  /**
+   * `git status --short`: "" when clean, `null` when it couldn't be read.
+   * Absent when the session ended in conversation mode, which doesn't run git.
+   */
+  gitStatus?: string | null
   /** Why `gitStatus` is null. */
   gitError?: string
 }

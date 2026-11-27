@@ -15,9 +15,10 @@ break them won't be merged.
 2. **No runtime dependencies.** The plugin runs on Node.js and its standard
    library alone, with no `npm install` or build step for users. TypeScript
    and `@types/node` are dev dependencies, used only for type checking.
-3. **Record only what's needed.** The log holds the conversation (prompts and
-   Claude's replies) and, unless turned off, files touched and commands run.
-   File contents, tool output and Claude's thinking stay out. A new kind of
+3. **Record only what's needed.** The default log holds the conversation
+   (prompts and Claude's replies) and nothing else. Files touched, commands
+   run and git status are only for `SESSION_LOGGER_MODE=full`. File contents,
+   tool output and Claude's thinking stay out of both. A new kind of
    data needs an issue first that explains why it is worth the privacy cost,
    and usually an opt-in setting.
 4. **Works on Windows, macOS and Linux.** CI runs all three.

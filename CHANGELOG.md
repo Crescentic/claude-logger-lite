@@ -10,22 +10,26 @@ installed copies need updating, so every release bumps it there and in
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking: the log is now the conversation.** By default each session's log
+  holds your prompts and Claude's replies, as alternating turns, and nothing
+  else: no files touched, commands run or git status. To keep logging those as
+  0.2.0 did, set `SESSION_LOGGER_MODE=full`.
+- In the default mode, git is asked only for the project root, and the
+  `PostToolUse` hook exits before loading anything.
+- Logs now contain prompts and replies, which can include anything pasted into
+  them. The log folder still ignores itself in git by default.
+
 ### Added
 
-- **Conversation log.** Each session's log now starts with a **Conversation**
-  section: every prompt you send and Claude's reply, as alternating turns.
-  Prompts come from a new `UserPromptSubmit` hook; replies from the `Stop`
-  hook.
+- **Conversation log.** Prompts come from a new `UserPromptSubmit` hook;
+  replies from the `Stop` hook.
+- `SESSION_LOGGER_MODE`: `conversation` (default) or `full`. The full log adds
+  the conversation to everything 0.2.0 recorded.
 - `SESSION_LOGGER_REPLIES`: `final` (default) keeps Claude's final message per
   turn; `all` also keeps the messages Claude wrote mid-turn, read from the
   session transcript.
-- `SESSION_LOGGER_ACTIVITY=0` turns off **Files Touched** and **Commands Run**
-  to log only the conversation.
-
-### Changed
-
-- Logs now contain prompts and replies, which can include anything pasted into
-  them. The log folder still ignores itself in git by default.
 
 ## [0.2.0] - 2026-11-20
 
