@@ -28,12 +28,19 @@ Only the latest release gets fixes.
 - Anything that lets hook input run code
 - Text in a prompt or reply running as script, or loading anything, in
   `sessions.html` (the `/session-logger:view` page)
-- `find` or `recent` printing more of a log than the matching turns
+- `find` or `recent` printing more of a log than the matching turns, the
+  replies to them and the summary
+- A session summary being sent anywhere other than the Claude account and
+  provider the session used, or the summary run getting tools, plugins,
+  hooks, MCP servers or settings
+- Text in a log making the summary run do anything other than write a
+  summary, or a summary changing anything in the log besides its title,
+  `summary`, `first_prompt`, Summary section and file name
 
 ## Out of scope
 
-- Secrets that appear in a log because they were in a prompt, a reply or a
-  command. That is documented behaviour; logs are kept outside your projects
+- Secrets that appear in a log, or in its summary, because they were in a
+  prompt, a reply or a command. That is documented behaviour; logs are kept outside your projects
   and out of git.
 - A log committed on purpose, for example with `git add -f` into a
   `SESSION_LOGGER_DIR` inside a repository.

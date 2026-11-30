@@ -96,6 +96,7 @@ function find(env: Env, cwd: string, opts: Options): CliResult {
   for (const { session, turns } of shown) {
     out.push(`## ${when(session)} · ${projectName(session)} · ${titleOf(session)}`, "")
     out.push(`Log: ${session.file}`, "")
+    if (session.summary) out.push(`Summary: ${session.summary.summary}`, "")
     for (const { turn, snippet, reply } of turns) {
       out.push(`- ${turn.time} ${turn.who}: ${snippet}`)
       if (reply) out.push(`  ${reply.turn.time} Claude: ${reply.snippet}`)
@@ -113,6 +114,7 @@ function recent(env: Env, cwd: string, opts: Options): CliResult {
   for (const s of shown) {
     const prompts = s.turns.filter((t) => t.who === "You").length
     out.push(`- ${when(s)} · ${projectName(s)} · ${titleOf(s)} · ${prompts} prompt${prompts === 1 ? "" : "s"}`)
+    if (s.summary) out.push(`  Summary: ${s.summary.summary}`)
     out.push(`  Log: ${s.file}`)
   }
   return { out: out.join("\n") + "\n", code: 0 }

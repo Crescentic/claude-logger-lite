@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 // Entry point for the plugin's hooks: `node hook.mjs <start|prompt|tool|stop|end>`,
-// with the hook's JSON input on stdin.
+// with the hook's JSON input on stdin. The hooks also start
+// `hook.mjs summarize <session id>` and `hook.mjs catch-up` in the background,
+// with no input.
 //
 // This file is plain JavaScript on purpose. The logic lives in logger.ts, which
 // Node runs by stripping its types (Node 22.18 and later). On an older Node,
@@ -52,7 +54,8 @@ if (!skip) {
       )
     }
     const { run } = await import("./logger.ts")
-    run(process.argv.slice(2), process.env, readStdin())
+    const background = process.argv[2] === "summarize" || process.argv[2] === "catch-up"
+    run(process.argv.slice(2), process.env, background ? "" : readStdin())
   } catch (err) {
     noteFailure(String(/** @type {Error} */ (err)?.message ?? err).slice(0, 300))
   }

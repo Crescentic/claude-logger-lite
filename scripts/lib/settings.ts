@@ -17,7 +17,13 @@ export interface Settings {
   replies: ReplyMode
   /** Longest command text kept in the log (`SESSION_LOGGER_MAX_COMMAND`, default 500). */
   maxCommand: number
+  /** Summarize each session with a small model when it ends (`SESSION_LOGGER_SUMMARY`, default on). */
+  summary: boolean
+  /** The model for summaries (`SESSION_LOGGER_SUMMARY_MODEL`, default "haiku"). */
+  summaryModel: string
 }
+
+const OFF = new Set(["off", "0", "false", "no"])
 
 /** Kept in step with the check in hook.mjs, which skips tool hooks early. */
 export function logMode(env: Env): LogMode {
@@ -29,5 +35,7 @@ export function readSettings(env: Env): Settings {
     mode: logMode(env),
     replies: env.SESSION_LOGGER_REPLIES === "all" ? "all" : "final",
     maxCommand: Number(env.SESSION_LOGGER_MAX_COMMAND) || 500,
+    summary: !OFF.has((env.SESSION_LOGGER_SUMMARY ?? "").trim().toLowerCase()),
+    summaryModel: env.SESSION_LOGGER_SUMMARY_MODEL?.trim() || "haiku",
   }
 }

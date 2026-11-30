@@ -27,7 +27,7 @@ function sandbox(mode: "full" | "conversation" = "full"): Sandbox {
   const config = path.join(base, "config")
   const project = path.join(base, "project")
   fs.mkdirSync(project)
-  const env: Env = { ...process.env, CLAUDE_CONFIG_DIR: config }
+  const env: Env = { ...process.env, CLAUDE_CONFIG_DIR: config, SESSION_LOGGER_SUMMARY: "off" }
   delete env.SESSION_LOGGER_DIR
   delete env.SESSION_LOGGER_DISABLE
   delete env.SESSION_LOGGER_REPLIES

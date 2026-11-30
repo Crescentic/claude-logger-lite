@@ -5,8 +5,8 @@ import path from "node:path"
 import { projectInfo } from "./git.ts"
 import { listLogs, type LogSummary } from "./logindex.ts"
 import { legacyLogDir, logDir, logsRoot, projectFolderName } from "./paths.ts"
-import { parseLog } from "./render.ts"
-import type { Env } from "./types.ts"
+import { OWN_COMMAND, parseLog } from "./render.ts"
+import type { Env, Summary } from "./types.ts"
 
 export interface Turn {
   who: "You" | "Claude"
@@ -17,11 +17,11 @@ export interface Turn {
 
 export interface Session extends LogSummary {
   turns: Turn[]
+  /** The model's summary, if the session has one. */
+  summary?: Summary
 }
 
 const TURN_HEADING = /^### (\d\d:\d\d) — (You|Claude)$/gm
-/** Prompts that ran this plugin's own commands. They, and Claude's replies to them, aren't searched. */
-const OWN_COMMAND = /^\/session-logger:/
 
 /** Splits a log's conversation Markdown into turns. */
 export function splitTurns(conversation: string): Turn[] {
@@ -88,9 +88,12 @@ export function loadSessions(folders: string[]): Session[] {
       } catch {
         continue
       }
-      const turns = splitTurns(parseLog(md).conversation)
+      const parsed = parseLog(md)
+      const turns = splitTurns(parsed.conversation)
       if (onlyOwnCommands(turns)) continue
-      sessions.push({ ...log, project: log.project || folder, turns })
+      const session: Session = { ...log, project: log.project || folder, turns }
+      if (parsed.summary) session.summary = parsed.summary
+      sessions.push(session)
     }
   }
   return sessions.sort((a, b) => b.started.localeCompare(a.started))
@@ -105,6 +108,13 @@ function searchable(turns: Turn[]): Turn[] {
     if (!skipping) out.push(turn)
   }
   return out
+}
+
+/** A session's summary and tasks as one text, for searching. "" without a summary. */
+export function summaryText(session: Session): string {
+  const s = session.summary
+  if (!s) return ""
+  return [s.summary, ...s.tasks.map((t) => `${t.asked} ${t.done}`)].join("\n")
 }
 
 function fold(text: string): string {
@@ -147,7 +157,7 @@ export interface Match {
 const TURNS_PER_MATCH = 3
 
 /**
- * Sessions that contain every word (in their title or any turn), newest
+ * Sessions that contain every word (in their title, summary, tasks or any turn), newest
  * first. A word matches inside longer words: "auth" finds "OAuth". The title
  * counts only when it's a real prompt, not one of this plugin's commands.
  */
@@ -158,7 +168,8 @@ export function findSessions(sessions: Session[], words: string[]): Match[] {
     const turns = searchable(session.turns)
     const texts = turns.map((t) => fold(t.text))
     const title = OWN_COMMAND.test(session.title) ? "" : fold(session.title)
-    if (!words.every((w) => title.includes(w) || texts.some((t) => t.includes(w)))) continue
+    const summary = fold(summaryText(session))
+    if (!words.every((w) => title.includes(w) || summary.includes(w) || texts.some((t) => t.includes(w)))) continue
     const scored = turns
       .map((turn, i) => ({ turn, i, score: words.filter((w) => texts[i]?.includes(w)).length }))
       .filter((t) => t.score > 0)

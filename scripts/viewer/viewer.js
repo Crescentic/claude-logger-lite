@@ -118,7 +118,12 @@
 
   function haystack(s) {
     if (!s._text) {
-      s._text = [s.title].concat(s.turns.map(function (t) { return t.text })).join("\n").toLowerCase()
+      var parts = [s.title]
+      if (s.summary) {
+        parts.push(s.summary.summary)
+        s.summary.tasks.forEach(function (t) { parts.push(t.asked, t.done) })
+      }
+      s._text = parts.concat(s.turns.map(function (t) { return t.text })).join("\n").toLowerCase()
     }
     return s._text
   }
@@ -216,6 +221,25 @@
     })
   }
 
+  // The model's summary and task list. Built from text nodes only: no HTML.
+  function summaryBox(summary) {
+    var box = el("section", "summary")
+    box.appendChild(el("div", "who", "Summary"))
+    box.appendChild(el("p", "", summary.summary))
+    if (summary.tasks.length) {
+      var list = el("ul", "tasks")
+      summary.tasks.forEach(function (t) {
+        var item = el("li", "")
+        item.appendChild(el("span", "status " + t.status.replace(/ /g, "-"), t.status))
+        item.appendChild(el("span", "asked", t.asked))
+        if (t.done) item.appendChild(el("span", "did", t.done))
+        list.appendChild(item)
+      })
+      box.appendChild(list)
+    }
+    return box
+  }
+
   function renderConversation(s, ws) {
     $conversation.textContent = ""
     if (!s) {
@@ -228,6 +252,7 @@
     sub.appendChild(el("span", "file", s.file))
     head.appendChild(sub)
     $conversation.appendChild(head)
+    if (s.summary) $conversation.appendChild(summaryBox(s.summary))
     s.turns.forEach(function (t) {
       var turn = el("section", "turn " + (t.who === "You" ? "you" : "claude"))
       turn.appendChild(el("div", "who", (t.who === "You" ? "You" : "Claude") + " · " + t.time))
