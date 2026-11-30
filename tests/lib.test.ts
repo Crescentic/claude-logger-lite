@@ -236,6 +236,16 @@ test("paths: projects with the same folder name get different log folders", () =
   assert.notEqual(projectFolderName("/work/App", "linux"), projectFolderName("/work/app", "linux"))
 })
 
+test("paths: a project reached through a link gets the same log folder as its real path", () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), "session-logger-link-"))
+  const real = path.join(base, "app")
+  const link = path.join(base, "app-link")
+  fs.mkdirSync(real)
+  fs.symlinkSync(real, link, "junction") // A junction needs no admin rights on Windows; elsewhere it's a symlink.
+  assert.equal(projectFolderName(link), projectFolderName(real))
+  assert.equal(projectFolderName(link), projectFolderName(fs.realpathSync.native(real)))
+})
+
 test("logdir: excludePattern anchors the folder and escapes glob characters", () => {
   assert.equal(excludePattern("docs/logs/"), "/docs/logs/")
   assert.equal(excludePattern("a[1]/*b?/#c!/"), "/a\\[1\\]/\\*b\\?/\\#c\\!/")
