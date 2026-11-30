@@ -52,6 +52,8 @@ export interface StartEvent {
 export interface CarriedEntries {
   /** When the event file was recreated. */
   at: string
+  /** The log's title (its first prompt), from its front matter. */
+  title?: string
   /** The Conversation section's Markdown, verbatim. */
   conversation?: string
   files: string[]

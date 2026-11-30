@@ -3,10 +3,12 @@
 [![CI](https://github.com/Crescentic/claude-logger-lite/actions/workflows/ci.yml/badge.svg)](https://github.com/Crescentic/claude-logger-lite/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-A Claude Code plugin that keeps a Markdown log of each session in the project it
-ran in: **what you asked Claude, and what Claude replied**. One file per
-session, written as the session goes, so a crashed or still-running session
-still has a log.
+A Claude Code plugin that keeps a Markdown log of each session: **what you
+asked Claude, and what Claude replied**. One file per session, written as the
+session goes, so a crashed or still-running session still has a log.
+
+Logs are kept outside your projects, in `~/.claude/session-logger/logs/`, so
+they can't be committed or pushed by accident.
 
 Use it to:
 
@@ -20,14 +22,17 @@ Use it to:
 No dependencies and no network calls: everything stays on your machine.
 
 ```
-docs/sessions/logs/2026-11-13_0714_de810c3a.md
+~/.claude/session-logger/logs/my-app-3f2a91c4/2026-11-13_0714_add-a-login-page-with-email_de810c3a.md
 ```
 
 ~~~markdown
 ---
 session_id: "de810c3a-05d0-453e-ad4b-df24433d92b4"
+title: "Add a login page with email and password."
+project: "D:\\work\\my-app"
 started: "2026-11-13T07:14:25.937Z"
 ended: "2026-11-13T07:31:02.118Z"
+prompts: 1
 ---
 
 # Claude Code Session: my-app
@@ -81,8 +86,7 @@ Set these as environment variables, or in the `env` block of
 | --- | --- | --- |
 | `SESSION_LOGGER_MODE` | `conversation` | `conversation` logs your prompts and Claude's replies. `full` also logs files touched, commands run and the final git status; see [Full log](#full-log). |
 | `SESSION_LOGGER_REPLIES` | `final` | `final` keeps Claude's final message for each turn. `all` keeps every message Claude wrote during the turn, such as "Let me check the tests" before running them. |
-| `SESSION_LOGGER_DIR` | `docs/sessions/logs` | Where logs go. Relative paths are from the git root (or the working directory outside git). |
-| `SESSION_LOGGER_GITIGNORE` | on | The log folder gets a `.gitignore` holding `*`, so logs stay out of commits. Set to `0` to commit them. |
+| `SESSION_LOGGER_DIR` | `~/.claude/session-logger/logs/<project>/` | Where logs go. A relative path is taken from the project's git root (or the working directory outside git); an absolute one is used as given. See [Where logs go](#where-logs-go). |
 | `SESSION_LOGGER_MAX_COMMAND` | `500` | Longest command text kept in a full log, in characters. |
 | `SESSION_LOGGER_DISABLE` | off | Set to `1` to turn logging off. |
 
@@ -148,6 +152,39 @@ You can switch modes at any time. The log is rebuilt from everything recorded
 so far, so switching to `full` mid-session keeps the conversation; files and
 commands are recorded from that point on.
 
+## Where logs go
+
+Each project gets a folder under `~/.claude/session-logger/logs/`, named
+after the project folder plus a short hash of its path (`my-app-3f2a91c4`),
+so two projects both called `app` stay apart. `CLAUDE_CONFIG_DIR` moves it.
+
+- **File names** start with the session's date and time (UTC), then the first
+  words of your first prompt, then the session id:
+  `2026-11-13_0714_add-a-login-page-with-email_de810c3a.md`. A log is created
+  when the session starts and renamed once, when you send the first prompt.
+- **`INDEX.md`** in each project's folder lists its sessions, newest first,
+  with each one's first prompt and number of prompts.
+- Logs are kept until you delete them.
+
+**Keeping logs out of git.** Logs hold whatever you type, so they must never
+reach a remote. By default they are outside every project. If you point
+`SESSION_LOGGER_DIR` into a repository anyway:
+
+- the folder gets a `.gitignore` holding `*`, restored at every new session if
+  it's removed or changed;
+- the folder is added to the clone's `.git/info/exclude`, which is never
+  pushed, so it stays ignored even without that `.gitignore`;
+- if git already tracks any file in the folder, the plugin won't write there.
+  It logs to the default folder instead and records why in the debug log.
+
+Inside a repository, nothing can stop a deliberate `git add -f`, and tools
+that copy the project folder (cloud sync, zip exports, Docker build contexts)
+copy the logs with it. That's why the default is outside the project.
+
+**Logs from 0.2.0** are in `docs/sessions/logs/` inside each project. They are
+left there; move them into the project's folder under
+`~/.claude/session-logger/logs/` if you want them in one place.
+
 ## What it records, and what it doesn't
 
 - **Your prompts:** everything you type to Claude, word for word.
@@ -165,8 +202,8 @@ commands are recorded from that point on.
 
 **Logs can contain secrets.** Anything you paste into a prompt, anything
 Claude repeats in a reply, and (in a full log) any token in a command lands in
-the log as is. That is why the log folder ignores itself in git by default.
-Copies are also kept in `~/.claude/session-logger/sessions/` for 30 days (see
+the log as is. That is why logs are kept outside your projects. Copies are
+also kept in `~/.claude/session-logger/sessions/` for 30 days (see
 below).
 
 ## How it works

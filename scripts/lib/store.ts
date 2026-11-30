@@ -6,6 +6,7 @@ import fs from "node:fs"
 import path from "node:path"
 import { isDirectory, withLock, writeFileAtomic } from "./files.ts"
 import { projectInfo } from "./git.ts"
+import { prepareLogDir } from "./logdir.ts"
 import { debugLog, eventsPath, logDir, logFileName, stateDir } from "./paths.ts"
 import { parseLog, type ParsedLog } from "./render.ts"
 import { logMode } from "./settings.ts"
@@ -46,19 +47,6 @@ export function appendEvent(file: string, event: SessionEvent): void {
   fs.appendFileSync(file, JSON.stringify(event) + "\n")
 }
 
-function ensureLogDir(env: Env, dir: string): void {
-  fs.mkdirSync(dir, { recursive: true })
-  // Commands can hold tokens, so the logs keep themselves out of git unless
-  // the team opts in.
-  if (env.SESSION_LOGGER_GITIGNORE === "0") return
-  const ignore = path.join(dir, ".gitignore")
-  try {
-    fs.writeFileSync(ignore, "*\n", { flag: "wx" })
-  } catch {
-    // Already there, or not writable: leave it.
-  }
-}
-
 /** This session's existing log in `dir`, if there is one. */
 function findExistingLog(dir: string, sessionId: string): { file: string; log: ParsedLog } | null {
   let names: string[]
@@ -88,11 +76,12 @@ interface StartOptions {
   carry: boolean
 }
 
-function startEvent(env: Env, sessionId: string, cwd: string, opts: StartOptions): StartEvent {
+function startEvent(env: Env, sessionId: string, cwd: string, opts: StartOptions): StartEvent | null {
   // The repo and branch are only shown in full mode, so don't ask git for them otherwise.
   const { root, repo, branch } = projectInfo(cwd, { details: logMode(env) === "full" })
   const t = new Date().toISOString()
-  const dir = logDir(env, root)
+  const dir = prepareLogDir(env, logDir(env, root), root)
+  if (!dir) return null
   const start: StartEvent = {
     type: "start",
     t,
@@ -116,6 +105,7 @@ function startEvent(env: Env, sessionId: string, cwd: string, opts: StartOptions
     if (opts.carry) {
       start.carried = {
         at: t,
+        title: existing.log.title,
         conversation: existing.log.conversation,
         files: existing.log.files,
         commands: existing.log.commands,
@@ -161,15 +151,17 @@ export function ensureSession(
   }
 
   fs.mkdirSync(stateDir(env), { recursive: true })
-  let start: StartEvent
+  let start: StartEvent | null
   if (exists) {
     // Damaged: no readable start line, from a crash mid-write. Rebuild it
     // with a new start and every event that can still be read.
     start = startEvent(env, input.session_id, cwd, { source, late: true, carry: false })
+    if (!start) return null
+    const fresh = start
     const repaired = withLock(file, () => {
       const events = readEvents(file)
       if (ofType(events, "start").length) return false // Another hook fixed it.
-      const lines = [start, ...events].map((e) => JSON.stringify(e) + "\n")
+      const lines = [fresh, ...events].map((e) => JSON.stringify(e) + "\n")
       writeFileAtomic(file, lines.join(""))
       return true
     })
@@ -177,6 +169,7 @@ export function ensureSession(
     debugLog(env, { level: "REPAIR", session_id: input.session_id, file: start.log })
   } else {
     start = startEvent(env, input.session_id, cwd, { source, late, carry: true })
+    if (!start) return null
     try {
       fs.writeFileSync(file, JSON.stringify(start) + "\n", { flag: "wx" })
     } catch (err) {
@@ -185,7 +178,6 @@ export function ensureSession(
     }
   }
 
-  ensureLogDir(env, path.dirname(start.log))
   debugLog(env, {
     level: "START",
     session_id: input.session_id,

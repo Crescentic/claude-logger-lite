@@ -7,7 +7,9 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { repoName } from "../scripts/lib/git.ts"
-import { logFileName } from "../scripts/lib/paths.ts"
+import { excludePattern } from "../scripts/lib/logdir.ts"
+import { renderIndex } from "../scripts/lib/logindex.ts"
+import { logFileName, projectFolderName, slug } from "../scripts/lib/paths.ts"
 import { codeSpan, oneLine, parseLog, render, yamlString } from "../scripts/lib/render.ts"
 import { turnMessages } from "../scripts/lib/transcript.ts"
 import type { SessionEvent, StartEvent } from "../scripts/lib/types.ts"
@@ -172,8 +174,11 @@ test("render: the default layout is only the conversation", () => {
     [
       "---",
       `session_id: "${ID}"`,
+      `title: "Question"`,
+      `project: "/work/app"`,
       `started: "${T}"`,
       `ended: "${T}"`,
+      "prompts: 1",
       "---",
       "",
       "# Claude Code Session: app",
@@ -206,4 +211,48 @@ test("transcript: finds a turn that starts beyond the first chunk read", () => {
   assert.deepEqual(turnMessages(file, "p1"), ["Starting.", "Finished."])
   assert.equal(turnMessages(file, "missing"), null)
   assert.equal(turnMessages(path.join(dir, "nope.jsonl"), "p1"), null)
+})
+
+test("paths: slug keeps the first words of a prompt, in any script", () => {
+  assert.equal(slug("Add a login page, please! With tests."), "add-a-login-page-please-with")
+  assert.equal(slug("Fix `parseLog()` — it's broken"), "fix-parselog-it-s-broken")
+  assert.equal(slug("नमस्ते दुनिया"), "नमस्ते-दुनिया")
+  assert.equal(slug("!!! ???"), "")
+  assert.equal(slug("x".repeat(60)), "x".repeat(48))
+  assert.ok(slug("supercalifragilistic expialidocious antidisestablishment words").length <= 48)
+})
+
+test("paths: logFileName adds the slug before the session id", () => {
+  assert.equal(logFileName(T, ID, "Add a login page"), "2026-11-13_0714_add-a-login-page_abcd1234.md")
+  assert.equal(logFileName(T, ID, "???"), "2026-11-13_0714_abcd1234.md")
+})
+
+test("paths: projects with the same folder name get different log folders", () => {
+  const a = projectFolderName("/work/one/app", "linux")
+  const b = projectFolderName("/work/two/app", "linux")
+  assert.match(a, /^app-[0-9a-f]{8}$/)
+  assert.notEqual(a, b)
+  assert.equal(projectFolderName("C:\\Work\\App", "win32"), projectFolderName("c:\\work\\app", "win32"))
+  assert.notEqual(projectFolderName("/work/App", "linux"), projectFolderName("/work/app", "linux"))
+})
+
+test("logdir: excludePattern anchors the folder and escapes glob characters", () => {
+  assert.equal(excludePattern("docs/logs/"), "/docs/logs/")
+  assert.equal(excludePattern("a[1]/*b?/#c!/"), "/a\\[1\\]/\\*b\\?/\\#c\\!/")
+})
+
+test("logindex: newest first, titles escaped, untitled sessions labelled", () => {
+  const log = (started: string, title: string) => ({
+    file: `/logs/${started}.md`,
+    sessionId: ID,
+    title,
+    project: "/work/app",
+    started,
+    ended: "",
+    prompts: 1,
+  })
+  const md = renderIndex([log("2026-11-14T08:00:00.000Z", "a | b [c]"), log("2026-11-13T07:14:00.000Z", "")])
+  assert.match(md, /^# Claude Code sessions: app$/m)
+  assert.match(md, /^Project: `\/work\/app`$/m)
+  assert.match(md, /2026-11-14 08:00 \| \[a \\\| b \\\[c\\\]\]\(<2026-11-14T08:00:00\.000Z\.md>\) \| 1 \|\n.*no prompt yet/)
 })

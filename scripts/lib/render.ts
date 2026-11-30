@@ -68,6 +68,21 @@ function conversation(events: SessionEvent[]): string[] {
   return out
 }
 
+const TITLE_LENGTH = 100
+const YOU_HEADING = /^### \d\d:\d\d — You$/gm
+
+/** The session's title: its first prompt, on one line. "" before the first prompt. */
+export function sessionTitle(start: StartEvent, events: SessionEvent[]): string {
+  if (start.carried?.title) return start.carried.title
+  const [first] = ofType(events, "prompt")
+  return first ? oneLine(first.text, TITLE_LENGTH) : ""
+}
+
+function promptCount(start: StartEvent, events: SessionEvent[]): number {
+  const carried = start.carried?.conversation?.match(YOU_HEADING)?.length ?? 0
+  return carried + ofType(events, "prompt").length
+}
+
 function restartNotes(start: StartEvent, events: SessionEvent[]): string[] {
   const out: string[] = []
   const resumes = ofType(events, "resume")
@@ -88,8 +103,11 @@ function renderConversation(start: StartEvent, events: SessionEvent[]): string {
   const out = [
     "---",
     `session_id: ${yamlString(start.sessionId)}`,
+    `title: ${yamlString(sessionTitle(start, events))}`,
+    `project: ${yamlString(start.root)}`,
     `started: ${yamlString(start.t)}`,
     `ended: ${yamlString(end ? end.t : "")}`,
+    `prompts: ${promptCount(start, events)}`,
     "---",
     "",
     `# Claude Code Session: ${path.basename(start.root)}`,
@@ -116,12 +134,15 @@ function renderFull(start: StartEvent, events: SessionEvent[], maxCommand: numbe
   const out = [
     "---",
     `session_id: ${yamlString(start.sessionId)}`,
+    `title: ${yamlString(sessionTitle(start, events))}`,
+    `project: ${yamlString(start.root)}`,
     `cwd: ${yamlString(start.cwd)}`,
     `git_repo: ${yamlString(start.repo)}`,
     `git_branch: ${yamlString(start.branch)}`,
     `started: ${yamlString(start.t)}`,
     `ended: ${yamlString(end ? end.t : "")}`,
     `last_activity: ${yamlString(last.t)}`,
+    `prompts: ${promptCount(start, events)}`,
     "---",
     "",
     `# Claude Code Session: ${project}`,
@@ -179,6 +200,7 @@ export function render(
 /** What `parseLog` can recover from a log that `render` wrote. */
 export interface ParsedLog {
   sessionId: string
+  title: string
   started: string
   late: boolean
   /** The Conversation section's Markdown, verbatim. */
@@ -192,7 +214,8 @@ export interface ParsedLog {
 // searched from the end: the real ones always come last.
 const TRAILING_SECTIONS = ["Files Touched", "Commands Run", "Session End"]
 
-function frontMatterValue(md: string, key: string): string {
+/** One front matter value from a log, unquoted. "" if it isn't there. */
+export function frontMatterValue(md: string, key: string): string {
   const end = md.startsWith("---\n") ? md.indexOf("\n---", 3) : -1
   if (end === -1) return ""
   const match = new RegExp(`^${key}: (.*)$`, "m").exec(md.slice(0, end))
@@ -248,10 +271,15 @@ function sectionEntries(md: string, heading: string): string[] {
 /** Reads back a log's session details and entry lines. Lines are kept verbatim. */
 export function parseLog(md: string): ParsedLog {
   const { header, conversation, rest } = splitLog(md)
+  // The note sits under the title. Front matter holds the first prompt, which
+  // could contain the same words.
+  const fmEnd = header.startsWith("---\n") ? header.indexOf("\n---", 3) : -1
+  const notes = fmEnd === -1 ? header : header.slice(fmEnd + 4)
   return {
     sessionId: frontMatterValue(md, "session_id"),
+    title: frontMatterValue(md, "title"),
     started: frontMatterValue(md, "started"),
-    late: header.toLowerCase().includes(LATE_NOTE.toLowerCase()),
+    late: notes.toLowerCase().includes(LATE_NOTE.toLowerCase()),
     conversation,
     files: sectionEntries(rest, "Files Touched"),
     commands: sectionEntries(rest, "Commands Run"),

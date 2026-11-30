@@ -12,6 +12,18 @@ installed copies need updating, so every release bumps it there and in
 
 ### Changed
 
+- **Breaking: logs moved out of the project.** They are now written to
+  `~/.claude/session-logger/logs/<project>-<hash>/` instead of
+  `docs/sessions/logs/` inside the project, so they can't be committed or
+  pushed by accident. Existing logs are left where they are.
+- **Breaking: `SESSION_LOGGER_GITIGNORE` is removed.** Logs are never meant to
+  be committed. A `SESSION_LOGGER_DIR` inside a repository is always ignored:
+  through a `.gitignore` in the folder (restored if it's changed) and the
+  clone's `.git/info/exclude`. If git already tracks files there, the plugin
+  logs to the default folder instead.
+- Log files are named after the first prompt
+  (`2026-11-13_0714_add-a-login-page_de810c3a.md`), and their front matter has
+  `title`, `project` and `prompts`.
 - **Breaking: the log is now the conversation.** By default each session's log
   holds your prompts and Claude's replies, as alternating turns, and nothing
   else: no files touched, commands run or git status. To keep logging those as
@@ -23,6 +35,7 @@ installed copies need updating, so every release bumps it there and in
 
 ### Added
 
+- `INDEX.md` in each project's log folder lists its sessions, newest first.
 - **Conversation log.** Prompts come from a new `UserPromptSubmit` hook;
   replies from the `Stop` hook.
 - `SESSION_LOGGER_MODE`: `conversation` (default) or `full`. The full log adds

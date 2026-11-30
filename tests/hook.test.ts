@@ -5,6 +5,7 @@ import os from "node:os"
 import path from "node:path"
 import { spawn, spawnSync, type SpawnSyncReturns } from "node:child_process"
 import { fileURLToPath } from "node:url"
+import { projectFolderName } from "../scripts/lib/paths.ts"
 import type { Env } from "../scripts/lib/types.ts"
 
 // End-to-end tests: they run the hook the way Claude Code does, through the
@@ -61,12 +62,21 @@ function hookAsync(box: Sandbox, event: string, input: unknown): Promise<void> {
   })
 }
 
-function logs(box: Sandbox, dir = path.join(box.project, "docs", "sessions", "logs")): string[] {
+// The default logs folder for the sandbox's project, under the config dir.
+function logDirOf(box: Sandbox): string {
+  return path.join(box.config, "session-logger", "logs", projectFolderName(box.project))
+}
+
+function logFiles(box: Sandbox, dir = logDirOf(box)): string[] {
   if (!fs.existsSync(dir)) return []
   return fs
     .readdirSync(dir)
-    .filter((f) => f.endsWith(".md"))
-    .map((f) => fs.readFileSync(path.join(dir, f), "utf8"))
+    .filter((f) => f.endsWith(".md") && f !== "INDEX.md")
+    .map((f) => path.join(dir, f))
+}
+
+function logs(box: Sandbox, dir = logDirOf(box)): string[] {
+  return logFiles(box, dir).map((f) => fs.readFileSync(f, "utf8"))
 }
 
 function section(md: string, heading: string): string {
@@ -479,4 +489,99 @@ test("a session whose event file is gone keeps its earlier conversation", () => 
   const md = all[0] ?? ""
   assert.match(md, /First question[\s\S]*First answer[\s\S]*Second question/)
   assert.equal(md.match(/not a real section/g)?.length, 1, "carried once, not duplicated")
+})
+
+// ---------- where logs live, and keeping them out of git ----------
+
+function git(cwd: string, ...args: string[]): string {
+  const result = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], {
+    cwd,
+    encoding: "utf8",
+  })
+  return result.stdout.trim()
+}
+
+test("logs live outside the project by default", () => {
+  const box = sandbox("conversation")
+  const base = { session_id: ID, cwd: box.project }
+  hook(box, "start", base)
+  hook(box, "prompt", { ...base, prompt_id: "p1", prompt: "Hello" })
+  assert.deepEqual(fs.readdirSync(box.project), [], "nothing is written into the project")
+  assert.equal(logs(box).length, 1)
+  assert.equal(fs.readFileSync(path.join(logDirOf(box), ".gitignore"), "utf8"), "*\n")
+})
+
+test("a log is renamed once, when its first prompt arrives, and listed in INDEX.md", () => {
+  const box = sandbox("conversation")
+  const base = { session_id: ID, cwd: box.project }
+  hook(box, "start", base)
+  assert.match(path.basename(logFiles(box)[0] ?? ""), /^\d{4}-\d\d-\d\d_\d{4}_abcd1234\.md$/)
+
+  hook(box, "prompt", { ...base, prompt_id: "p1", prompt: "Add a login page, please!\nWith tests." })
+  hook(box, "stop", { ...base, prompt_id: "p1", last_assistant_message: "Done." })
+  hook(box, "prompt", { ...base, prompt_id: "p2", prompt: "Something else entirely" })
+  hook(box, "end", base)
+
+  const files = logFiles(box)
+  assert.equal(files.length, 1, "the untitled file is gone")
+  const name = path.basename(files[0] ?? "")
+  assert.match(name, /^\d{4}-\d\d-\d\d_\d{4}_add-a-login-page-please-with_abcd1234\.md$/)
+  const md = fs.readFileSync(files[0] ?? "", "utf8")
+  assert.match(md, /^title: "Add a login page, please! ⏎ With tests\."$/m)
+  assert.match(md, /^prompts: 2$/m)
+
+  const index = fs.readFileSync(path.join(logDirOf(box), "INDEX.md"), "utf8")
+  assert.match(index, /^# Claude Code sessions: project$/m)
+  assert.ok(index.includes(`| [Add a login page, please! ⏎ With tests.](<${name}>) | 2 |`), index)
+})
+
+test("a log continued from an existing file keeps its name", () => {
+  const box = sandbox("conversation")
+  const base = { session_id: ID, cwd: box.project }
+  hook(box, "prompt", { ...base, prompt_id: "p1", prompt: "First question" })
+  const [before = ""] = logFiles(box)
+  fs.rmSync(eventFile(box))
+  hook(box, "prompt", { ...base, prompt_id: "p2", prompt: "Second question" })
+  assert.deepEqual(logFiles(box), [before])
+  assert.match(fs.readFileSync(before, "utf8"), /^title: "First question"$/m)
+})
+
+test("a log folder inside a repository is ignored twice over", { skip: !HAS_GIT && "git not installed" }, () => {
+  const box = sandbox("conversation")
+  git(box.project, "init", "-q")
+  const env = { SESSION_LOGGER_DIR: "notes/claude" }
+  const dir = path.join(box.project, "notes", "claude")
+  hook(box, "start", { session_id: ID, cwd: box.project }, env)
+  assert.equal(logs(box, dir).length, 1)
+  assert.equal(fs.readFileSync(path.join(dir, ".gitignore"), "utf8"), "*\n")
+  const exclude = path.join(box.project, ".git", "info", "exclude")
+  assert.match(fs.readFileSync(exclude, "utf8"), /^\/notes\/claude\/$/m)
+  assert.equal(git(box.project, "status", "--porcelain"), "", "git sees nothing to commit")
+
+  // Even without the folder's .gitignore, info/exclude keeps it out.
+  fs.writeFileSync(path.join(dir, ".gitignore"), "")
+  assert.equal(git(box.project, "status", "--porcelain"), "")
+
+  // The next session puts the .gitignore back, without adding a second exclude line.
+  hook(box, "start", { session_id: ID.replace("0001", "0002"), cwd: box.project }, env)
+  assert.equal(fs.readFileSync(path.join(dir, ".gitignore"), "utf8"), "*\n")
+  assert.equal(fs.readFileSync(exclude, "utf8").match(/^\/notes\/claude\/$/gm)?.length, 1)
+})
+
+test("a log folder git already tracks isn't used", { skip: !HAS_GIT && "git not installed" }, () => {
+  const box = sandbox("conversation")
+  git(box.project, "init", "-q")
+  const dir = path.join(box.project, "notes", "claude")
+  fs.mkdirSync(dir, { recursive: true })
+  fs.writeFileSync(path.join(dir, "old.md"), "committed earlier\n")
+  git(box.project, "add", ".")
+  git(box.project, "commit", "-q", "-m", "logs")
+
+  const env = { SESSION_LOGGER_DIR: "notes/claude" }
+  hook(box, "prompt", { session_id: ID, cwd: box.project, prompt_id: "p1", prompt: "Secret stuff" }, env)
+  assert.deepEqual(fs.readdirSync(dir), ["old.md"], "nothing written to the tracked folder")
+  assert.match(logs(box)[0] ?? "", /Secret stuff/, "logged to the default folder instead")
+  const debugDir = path.join(box.config, "hooks-logs")
+  const debug = fs.readdirSync(debugDir).map((f) => fs.readFileSync(path.join(debugDir, f), "utf8")).join("")
+  assert.match(debug, /"level":"ERROR".*git tracks files in the log folder/)
 })

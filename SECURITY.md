@@ -22,12 +22,15 @@ Only the latest release gets fixes.
 ## In scope
 
 - Logs or event files written outside the configured locations
-- Logs escaping the self-`.gitignore` when `SESSION_LOGGER_GITIGNORE` is unset
+- Logs ending up somewhere git would commit them, or outside
+  `~/.claude/session-logger/` or the folder `SESSION_LOGGER_DIR` names
 - Path traversal through hook input (for example a crafted `session_id`)
 - Anything that lets hook input run code
 
 ## Out of scope
 
 - Secrets that appear in a log because they were in a prompt, a reply or a
-  command. That is documented behaviour; the log folder ignores itself in git
-  by default.
+  command. That is documented behaviour; logs are kept outside your projects
+  and out of git.
+- A log committed on purpose, for example with `git add -f` into a
+  `SESSION_LOGGER_DIR` inside a repository.
