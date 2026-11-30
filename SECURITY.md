@@ -1,8 +1,10 @@
 # Security policy
 
-session-logger writes the shell commands Claude runs to disk, and a command can
-contain a token or password. We treat anything that leaks those logs, or writes
-them somewhere the user didn't expect, as a security issue.
+session-logger writes your prompts and Claude's replies to disk (and, in its
+full mode, the shell commands Claude runs), and any of them can contain a
+token or password. We treat
+anything that leaks those logs, or writes them somewhere the user didn't
+expect, as a security issue.
 
 ## Reporting a vulnerability
 
@@ -20,11 +22,15 @@ Only the latest release gets fixes.
 ## In scope
 
 - Logs or event files written outside the configured locations
-- Logs escaping the self-`.gitignore` when `SESSION_LOGGER_GITIGNORE` is unset
+- Logs ending up somewhere git would commit them, or outside
+  `~/.claude/session-logger/` or the folder `SESSION_LOGGER_DIR` names
 - Path traversal through hook input (for example a crafted `session_id`)
 - Anything that lets hook input run code
 
 ## Out of scope
 
-- Secrets that appear in a log because Claude ran a command containing them.
-  That is documented behaviour; the log folder ignores itself in git by default.
+- Secrets that appear in a log because they were in a prompt, a reply or a
+  command. That is documented behaviour; logs are kept outside your projects
+  and out of git.
+- A log committed on purpose, for example with `git add -f` into a
+  `SESSION_LOGGER_DIR` inside a repository.

@@ -1,14 +1,22 @@
 // session-logger: writes a Markdown log of each Claude Code session.
 //
-// `hook.mjs` calls `run()` with the event name (`start`, `tool`, `stop` or
-// `end`) and the hook's JSON input. It must never block or break a session, so
-// every failure is swallowed and noted in the debug log.
+// `hook.mjs` calls `run()` with the event name and the hook's JSON input:
+//   start   SessionStart       session details
+//   prompt  UserPromptSubmit   what the user typed
+//   tool    PostToolUse        files touched and commands run (full mode)
+//   stop    Stop               Claude's reply at the end of a turn
+//   end     SessionEnd         end time, and the final git status (full mode)
+// It must never block or break a session, so every failure is swallowed and
+// noted in the debug log. It must also print nothing: UserPromptSubmit output
+// would be added to Claude's context.
 //
-// The pieces live in ./lib: types, paths, git, files (locking, safe writes),
-// store (event files), render (Markdown) and write (rebuilding the log).
+// The pieces live in ./lib: types, settings, paths, git, files (locking, safe
+// writes), store (event files), transcript (reading replies), render
+// (Markdown) and write (rebuilding the log).
 
 import { finalStatus } from "./lib/git.ts"
 import { debugLog } from "./lib/paths.ts"
+import { readSettings, type Settings } from "./lib/settings.ts"
 import { appendEvent, ensureSession, pruneOldState, readEvents } from "./lib/store.ts"
 import {
   ofType,
@@ -16,9 +24,11 @@ import {
   type Env,
   type FileEvent,
   type HookInput,
+  type ReplyEvent,
   type SessionInput,
   type Verb,
 } from "./lib/types.ts"
+import { turnMessages } from "./lib/transcript.ts"
 import { writeLog } from "./lib/write.ts"
 
 const FILE_TOOLS: Record<string, Verb> = {
@@ -52,6 +62,24 @@ function toolEvent(input: HookInput): FileEvent | CmdEvent | null {
   return null
 }
 
+// Claude's reply for the turn that just ended. The final message comes from
+// the Stop hook itself; with SESSION_LOGGER_REPLIES=all (or on a Claude Code
+// that doesn't send it) the turn's messages are read from the transcript.
+function replyEvent(input: HookInput, settings: Settings): ReplyEvent | null {
+  const promptId = typeof input.prompt_id === "string" ? input.prompt_id : ""
+  let final = typeof input.last_assistant_message === "string" ? input.last_assistant_message.trim() : ""
+  let messages: string[] | null = null
+  if ((settings.replies === "all" || !final) && input.transcript_path && promptId) {
+    messages = turnMessages(input.transcript_path, promptId)
+  }
+  if (messages && final && messages.at(-1) !== final) messages.push(final) // Transcript not flushed yet.
+  if (!final) final = messages?.at(-1) ?? ""
+  if (!final) return null
+  const event: ReplyEvent = { type: "reply", t: new Date().toISOString(), promptId, text: final }
+  if (settings.replies === "all" && messages && messages.length > 1) event.messages = messages
+  return event
+}
+
 export function handle(event: string | undefined, input: HookInput, env: Env): void {
   const id = input.session_id
   if (typeof id !== "string" || !SESSION_ID.test(id)) {
@@ -72,7 +100,21 @@ export function handle(event: string | undefined, input: HookInput, env: Env): v
     return
   }
 
+  const settings = readSettings(env)
+
+  if (event === "prompt") {
+    const text = typeof input.prompt === "string" ? input.prompt.trim() : ""
+    if (!text) return
+    const file = ensureSession(env, session, { late: true })?.file
+    if (!file) return
+    const promptId = typeof input.prompt_id === "string" ? input.prompt_id : ""
+    appendEvent(file, { type: "prompt", t: new Date().toISOString(), promptId, text })
+    writeLog(env, file)
+    return
+  }
+
   if (event === "tool") {
+    if (settings.mode !== "full") return // hook.mjs normally stops these sooner.
     const entry = toolEvent(input)
     if (!entry) return
     const file = ensureSession(env, session, { late: true })?.file
@@ -86,7 +128,7 @@ export function handle(event: string | undefined, input: HookInput, env: Env): v
   if (event === "stop") {
     const file = ensureSession(env, session, { late: true })?.file
     if (!file) return
-    appendEvent(file, { type: "stop", t: new Date().toISOString() })
+    appendEvent(file, replyEvent(input, settings) ?? { type: "stop", t: new Date().toISOString() })
     writeLog(env, file)
     return
   }
@@ -95,12 +137,14 @@ export function handle(event: string | undefined, input: HookInput, env: Env): v
     const file = ensureSession(env, session, { late: true })?.file
     if (!file) return
     const [start] = ofType(readEvents(file), "start")
-    appendEvent(file, {
-      type: "end",
-      t: new Date().toISOString(),
-      reason: input.reason ?? "",
-      ...(start ? finalStatus(start.root) : { gitStatus: null, gitError: "session details missing" }),
-    })
+    const t = new Date().toISOString()
+    const reason = input.reason ?? ""
+    if (settings.mode !== "full") {
+      appendEvent(file, { type: "end", t, reason })
+    } else {
+      const status = start ? finalStatus(start.root) : { gitStatus: null, gitError: "session details missing" }
+      appendEvent(file, { type: "end", t, reason, ...status })
+    }
     writeLog(env, file)
     debugLog(env, { level: "END", session_id: id, file: start?.log })
     return

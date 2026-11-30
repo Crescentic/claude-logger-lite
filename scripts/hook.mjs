@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Entry point for the plugin's hooks: `node hook.mjs <start|tool|stop|end>`,
+// Entry point for the plugin's hooks: `node hook.mjs <start|prompt|tool|stop|end>`,
 // with the hook's JSON input on stdin.
 //
 // This file is plain JavaScript on purpose. The logic lives in logger.ts, which
@@ -37,7 +37,14 @@ function noteFailure(reason) {
   }
 }
 
-if (process.env.SESSION_LOGGER_DISABLE !== "1") {
+// Claude Code runs the tool hook after every tracked tool call, but only the
+// full log uses it. Skip it here, before loading any TypeScript, so it costs
+// next to nothing. Keep this in step with logMode() in lib/settings.ts.
+const skip =
+  process.env.SESSION_LOGGER_DISABLE === "1" ||
+  (process.argv[2] === "tool" && process.env.SESSION_LOGGER_MODE !== "full")
+
+if (!skip) {
   try {
     if (!process.features.typescript) {
       throw new Error(

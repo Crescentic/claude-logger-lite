@@ -15,9 +15,12 @@ break them won't be merged.
 2. **No runtime dependencies.** The plugin runs on Node.js and its standard
    library alone, with no `npm install` or build step for users. TypeScript
    and `@types/node` are dev dependencies, used only for type checking.
-3. **Record less, not more.** Prompts, replies and tool output stay out of the
-   log. A new kind of data needs an issue first that explains why it is worth
-   the privacy cost, and usually an opt-in setting.
+3. **Record only what's needed.** The default log holds the conversation
+   (prompts and Claude's replies) and nothing else. Files touched, commands
+   run and git status are only for `SESSION_LOGGER_MODE=full`. File contents,
+   tool output and Claude's thinking stay out of both. A new kind of
+   data needs an issue first that explains why it is worth the privacy cost,
+   and usually an opt-in setting.
 4. **Works on Windows, macOS and Linux.** CI runs all three.
 
 ## Setup
@@ -45,7 +48,7 @@ claude --plugin-dir /path/to/claude-logger-lite
 claude plugin validate /path/to/claude-logger-lite
 ```
 
-Logs appear under `docs/sessions/logs/` in the project you open. If something
+Logs appear under `~/.claude/session-logger/logs/<project>-<hash>/`. If something
 goes wrong, look in `~/.claude/hooks-logs/<date>.jsonl`.
 
 ## Layout
@@ -60,6 +63,10 @@ goes wrong, look in `~/.claude/hooks-logs/<date>.jsonl`.
 | `scripts/lib/types.ts` | Hook input and stored event types |
 | `scripts/lib/paths.ts` | Where things are kept, and the debug log |
 | `scripts/lib/git.ts` | Repository, branch and status lookups |
+| `scripts/lib/settings.ts` | All `SESSION_LOGGER_*` settings, read in one place |
+| `scripts/lib/transcript.ts` | Reads a turn's messages from Claude Code's transcript (`SESSION_LOGGER_REPLIES=all` only) |
+| `scripts/lib/logdir.ts` | Picks the log folder and keeps it out of git |
+| `scripts/lib/logindex.ts` | Reads logs' front matter; writes each folder's `INDEX.md` |
 | `scripts/lib/store.ts` | Per-session event files: create, append, read, repair, prune |
 | `scripts/lib/files.ts` | Locking, safe (temp file + rename) writes, folder checks |
 | `scripts/lib/render.ts` | Events → Markdown, and reading a log back. Pure, so it's easy to unit test |

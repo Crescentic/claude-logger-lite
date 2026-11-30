@@ -3,53 +3,48 @@
 [![CI](https://github.com/Crescentic/claude-logger-lite/actions/workflows/ci.yml/badge.svg)](https://github.com/Crescentic/claude-logger-lite/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-A Claude Code plugin that keeps a Markdown log of each session in the project it
-ran in: which files Claude read or changed, which shell commands it ran, and
-the git status when the session ended. One file per session, written as the
+A Claude Code plugin that keeps a Markdown log of each session: **what you
+asked Claude, and what Claude replied**. One file per session, written as the
 session goes, so a crashed or still-running session still has a log.
+
+Logs are kept outside your projects, in `~/.claude/session-logger/logs/`, so
+they can't be committed or pushed by accident.
 
 Use it to:
 
-- **Review what an agent did** before you commit, especially after a long or
-  unattended session.
-- **Keep an audit trail** of the commands run in a repository.
+- **Keep a record of your conversations** with Claude, per project, as plain
+  Markdown you can read, search and keep.
 - **Hand work over**: attach a session log to a pull request so reviewers see
-  how a change was made.
+  what was asked and what Claude said it did.
+- **Review what an agent did**, with the [full log](#full-log), which also
+  lists the files Claude touched, the commands it ran and the final git status.
 
-No dependencies, no network calls, no prompts or replies recorded.
+No dependencies and no network calls: everything stays on your machine.
 
 ```
-docs/sessions/logs/2026-11-13_0714_de810c3a.md
+~/.claude/session-logger/logs/my-app-3f2a91c4/2026-11-13_0714_add-a-login-page-with-email_de810c3a.md
 ```
 
 ~~~markdown
 ---
 session_id: "de810c3a-05d0-453e-ad4b-df24433d92b4"
-cwd: "D:\\work\\my-app"
-git_repo: "acme/my-app"
-git_branch: "feat/login"
+title: "Add a login page with email and password."
+project: "D:\\work\\my-app"
 started: "2026-11-13T07:14:25.937Z"
 ended: "2026-11-13T07:31:02.118Z"
-last_activity: "2026-11-13T07:31:02.118Z"
+prompts: 1
 ---
 
 # Claude Code Session: my-app
 
-## Files Touched
-- `07:14:30` read `package.json`
-- `07:16:12` edit `src/login.ts`
+### 07:14 — You
 
-## Commands Run
-- `07:17:40` `npm test` — Run the tests
+Add a login page with email and password.
 
-## Session End
+### 07:18 — Claude
 
-**Ended:** 2026-11-13T07:31:02.118Z (prompt_input_exit)
-
-**Final git status:**
-```
- M src/login.ts
-```
+I've added `src/login.ts` with a form that validates both fields, and the
+tests pass.
 ~~~
 
 Times are UTC.
@@ -89,46 +84,173 @@ Set these as environment variables, or in the `env` block of
 
 | Variable | Default | What it does |
 | --- | --- | --- |
-| `SESSION_LOGGER_DIR` | `docs/sessions/logs` | Where logs go. Relative paths are from the git root (or the working directory outside git). |
-| `SESSION_LOGGER_GITIGNORE` | on | The log folder gets a `.gitignore` holding `*`, so logs stay out of commits. Set to `0` to commit them. |
-| `SESSION_LOGGER_MAX_COMMAND` | `500` | Longest command text kept, in characters. |
+| `SESSION_LOGGER_MODE` | `conversation` | `conversation` logs your prompts and Claude's replies. `full` also logs files touched, commands run and the final git status; see [Full log](#full-log). |
+| `SESSION_LOGGER_REPLIES` | `final` | `final` keeps Claude's final message for each turn. `all` keeps every message Claude wrote during the turn, such as "Let me check the tests" before running them. |
+| `SESSION_LOGGER_DIR` | `~/.claude/session-logger/logs/<project>/` | Where logs go. A relative path is taken from the project's git root (or the working directory outside git); an absolute one is used as given. See [Where logs go](#where-logs-go). |
+| `SESSION_LOGGER_MAX_COMMAND` | `500` | Longest command text kept in a full log, in characters. |
 | `SESSION_LOGGER_DISABLE` | off | Set to `1` to turn logging off. |
+
+For example, to get the full log in every project:
+
+```json
+{
+  "env": { "SESSION_LOGGER_MODE": "full" }
+}
+```
+
+## Full log
+
+With `SESSION_LOGGER_MODE=full`, the log keeps the conversation and adds what
+Claude did:
+
+~~~markdown
+---
+session_id: "de810c3a-05d0-453e-ad4b-df24433d92b4"
+cwd: "D:\\work\\my-app"
+git_repo: "acme/my-app"
+git_branch: "feat/login"
+started: "2026-11-13T07:14:25.937Z"
+ended: "2026-11-13T07:31:02.118Z"
+last_activity: "2026-11-13T07:31:02.118Z"
+---
+
+# Claude Code Session: my-app
+
+**Started:** 2026-11-13T07:14:25.937Z
+**Working dir:** `D:\work\my-app`
+**Repo:** acme/my-app (feat/login)
+
+## Conversation
+
+### 07:14 — You
+
+Add a login page with email and password.
+
+### 07:18 — Claude
+
+I've added `src/login.ts` with a form that validates both fields, and the
+tests pass.
+
+## Files Touched
+- `07:14:30` read `package.json`
+- `07:16:12` edit `src/login.ts`
+
+## Commands Run
+- `07:17:40` `npm test` — Run the tests
+
+## Session End
+
+**Ended:** 2026-11-13T07:31:02.118Z (prompt_input_exit)
+
+**Final git status:**
+```
+ M src/login.ts
+```
+~~~
+
+You can switch modes at any time. The log is rebuilt from everything recorded
+so far, so switching to `full` mid-session keeps the conversation; files and
+commands are recorded from that point on.
+
+## Where logs go
+
+Each project gets a folder under `~/.claude/session-logger/logs/`, named
+after the project folder plus a short hash of its path (`my-app-3f2a91c4`),
+so two projects both called `app` stay apart. `CLAUDE_CONFIG_DIR` moves it.
+
+- **File names** start with the session's date and time (UTC), then the first
+  words of your first prompt, then the session id:
+  `2026-11-13_0714_add-a-login-page-with-email_de810c3a.md`. A log is created
+  when the session starts and renamed once, when you send the first prompt.
+- **`INDEX.md`** in each project's folder lists its sessions, newest first,
+  with each one's first prompt and number of prompts.
+- Logs are kept until you delete them.
+
+**Keeping logs out of git.** Logs hold whatever you type, so they must never
+reach a remote. By default they are outside every project. If you point
+`SESSION_LOGGER_DIR` into a repository anyway:
+
+- the folder gets a `.gitignore` holding `*`, restored at every new session if
+  it's removed or changed;
+- the folder is added to the clone's `.git/info/exclude`, which is never
+  pushed, so it stays ignored even without that `.gitignore`;
+- if git already tracks any file in the folder, the plugin won't write there.
+  It logs to the default folder instead and records why in the debug log.
+
+Inside a repository, nothing can stop a deliberate `git add -f`, and tools
+that copy the project folder (cloud sync, zip exports, Docker build contexts)
+copy the logs with it. That's why the default is outside the project.
+
+**Logs from 0.2.0** are in `docs/sessions/logs/` inside each project. They are
+left there; move them into the project's folder under
+`~/.claude/session-logger/logs/` if you want them in one place.
 
 ## What it records, and what it doesn't
 
-- **Files:** `Read`, `Write`, `Edit`, `MultiEdit`, `NotebookEdit`. Paths inside
-  the project are shown relative to its root.
-- **Commands:** `Bash` and `PowerShell`, with Claude's description of each.
-- **Not recorded:** your prompts, Claude's replies, tool output, searches
-  (`Grep`, `Glob`), web fetches, MCP tools, or tool calls that failed.
+- **Your prompts:** everything you type to Claude, word for word.
+- **Claude's replies:** the final message of each turn, or every message with
+  `SESSION_LOGGER_REPLIES=all`. Replies are kept as Claude wrote them, in
+  Markdown.
+- **Full log only:**
+  - **Files:** `Read`, `Write`, `Edit`, `MultiEdit`, `NotebookEdit`. Paths
+    inside the project are shown relative to its root.
+  - **Commands:** `Bash` and `PowerShell`, with Claude's description of each.
+  - **Final git status**, and the repo and branch the session started on.
+- **Never recorded:** file contents, tool output, Claude's thinking,
+  subagents' messages, searches (`Grep`, `Glob`), web fetches, MCP tools, or
+  tool calls that failed.
 
-Commands are written as Claude ran them, so a token pasted into a command lands
-in the log. That is why the log folder ignores itself in git by default.
+**Logs can contain secrets.** Anything you paste into a prompt, anything
+Claude repeats in a reply, and (in a full log) any token in a command lands in
+the log as is. That is why logs are kept outside your projects. Copies are
+also kept in `~/.claude/session-logger/sessions/` for 30 days (see
+below).
 
 ## How it works
 
-Four hooks call `scripts/hook.mjs`, which loads `scripts/logger.ts`: `SessionStart`, `PostToolUse` (for the
-tools above), `Stop` (after each reply, to update `last_activity`) and
-`SessionEnd`. Each event is appended to a small file in
+Five hooks call `scripts/hook.mjs`, which loads `scripts/logger.ts`:
+
+| Hook | What it records |
+| --- | --- |
+| `SessionStart` | When the session started (full log: folder, repo, branch) |
+| `UserPromptSubmit` | Your prompt |
+| `PostToolUse` | Full log only: files touched and commands run |
+| `Stop` | Claude's reply when it finishes a turn |
+| `SessionEnd` | When the session ended (full log: final git status) |
+
+In the default mode, the `PostToolUse` hook still runs after each tracked tool
+call, because a plugin can't switch its hooks off with a setting, but it exits
+before loading anything. Git is asked only for the project root, which is
+where the log goes.
+
+Claude's final message comes straight from the `Stop` hook. With
+`SESSION_LOGGER_REPLIES=all`, the turn's other messages are read from the
+session transcript Claude Code keeps. Its format isn't a documented interface,
+so if a Claude Code update changes it, the log falls back to the final message.
+
+Each event is appended to a small file in
 `~/.claude/session-logger/sessions/`, and the Markdown log is rebuilt from
 it, so hooks that fire at once (parallel tool calls) don't lose entries. Those
-event files are deleted after 30 days.
+event files are deleted after 30 days without activity.
 
 - A session that started before the plugin was installed gets a log from its
-  first tracked tool call, marked "logging began mid-session".
+  first prompt (or, in a full log, tracked tool call), marked "Logging began
+  mid-session".
+- If Claude is interrupted before it finishes a turn, the prompt is logged
+  without a reply.
 - When a session that already has a log starts again under the same session
   id (after `/compact`, for example), it keeps writing to that log, and the
-  restart is listed under **Restarted**. A command that starts a new session
-  id starts a new log.
+  restart is noted under the title as **Restarted**. A command that starts a
+  new session id starts a new log.
 - If a session's event file is gone but its log isn't (it was idle for more
   than 30 days and then resumed, or `CLAUDE_CONFIG_DIR` changed), it keeps
-  writing to the same log. Earlier entries are kept, and the point where it
-  picked up is listed under **Continued**.
-- A session that never ended cleanly shows "Not ended yet" and its last
-  activity.
-- **Final git status** is `clean` only when git confirmed it. If it couldn't
-  be read, the log says why: not a git repository, git not found, timed out,
-  or the project folder no longer exists.
+  writing to the same log. The earlier conversation is kept, and the point
+  where it picked up is noted as **Continued**.
+- In a full log, a session that never ended cleanly shows "Not ended yet" and
+  its last activity, and **Final git status** is `clean` only when git
+  confirmed it. If it couldn't be read, the log says why: not a git
+  repository, git not found, timed out, or the project folder no longer
+  exists.
 - Nothing is logged for a session whose working folder doesn't exist, and the
   plugin never creates a project folder just to hold a log.
 - The hook never fails or slows a session on purpose: errors are swallowed,
