@@ -68,7 +68,13 @@ export function logFolders(env: Env, cwd: string, here: boolean): string[] {
   return [...new Set(folders.map((f) => path.resolve(f)))].filter(isDir)
 }
 
-/** Every session in `folders`, newest first. */
+/** A session whose every prompt ran this plugin's own commands, such as the one that ran `find`. */
+function onlyOwnCommands(turns: Turn[]): boolean {
+  const prompts = turns.filter((t) => t.who === "You")
+  return prompts.length > 0 && prompts.every((t) => OWN_COMMAND.test(t.text))
+}
+
+/** Every session in `folders`, newest first, leaving out sessions that only ran this plugin's commands. */
 export function loadSessions(folders: string[]): Session[] {
   const seen = new Set<string>()
   const sessions: Session[] = []
@@ -82,7 +88,9 @@ export function loadSessions(folders: string[]): Session[] {
       } catch {
         continue
       }
-      sessions.push({ ...log, project: log.project || folder, turns: splitTurns(parseLog(md).conversation) })
+      const turns = splitTurns(parseLog(md).conversation)
+      if (onlyOwnCommands(turns)) continue
+      sessions.push({ ...log, project: log.project || folder, turns })
     }
   }
   return sessions.sort((a, b) => b.started.localeCompare(a.started))
@@ -123,32 +131,50 @@ export function snippet(text: string, words: string[]): string {
   return `${start > 0 ? "…" : ""}${flat.slice(start, end).trim()}${end < flat.length ? "…" : ""}`
 }
 
+export interface Hit {
+  turn: Turn
+  snippet: string
+  /** For a prompt: Claude's reply to it, so the answer is there even when it doesn't contain the words. */
+  reply?: { turn: Turn; snippet: string }
+}
+
 export interface Match {
   session: Session
-  /** The turns that contain any of the words, best first, at most `TURNS_PER_MATCH`. */
-  turns: { turn: Turn; snippet: string }[]
+  /** The turns that contain any of the words, in order, at most `TURNS_PER_MATCH`. */
+  turns: Hit[]
 }
 
 const TURNS_PER_MATCH = 3
 
 /**
  * Sessions that contain every word (in their title or any turn), newest
- * first. A word matches inside longer words: "auth" finds "OAuth".
+ * first. A word matches inside longer words: "auth" finds "OAuth". The title
+ * counts only when it's a real prompt, not one of this plugin's commands.
  */
 export function findSessions(sessions: Session[], words: string[]): Match[] {
   if (!words.length) return []
   const matches: Match[] = []
   for (const session of sessions) {
     const turns = searchable(session.turns)
-    const texts = [fold(session.title), ...turns.map((t) => fold(t.text))]
-    if (!words.every((w) => texts.some((t) => t.includes(w)))) continue
+    const texts = turns.map((t) => fold(t.text))
+    const title = OWN_COMMAND.test(session.title) ? "" : fold(session.title)
+    if (!words.every((w) => title.includes(w) || texts.some((t) => t.includes(w)))) continue
     const scored = turns
-      .map((turn, i) => ({ turn, i, score: words.filter((w) => texts[i + 1]?.includes(w)).length }))
+      .map((turn, i) => ({ turn, i, score: words.filter((w) => texts[i]?.includes(w)).length }))
       .filter((t) => t.score > 0)
       .sort((a, b) => b.score - a.score || a.i - b.i)
       .slice(0, TURNS_PER_MATCH)
       .sort((a, b) => a.i - b.i)
-    matches.push({ session, turns: scored.map(({ turn }) => ({ turn, snippet: snippet(turn.text, words) })) })
+    const shown = new Set(scored.map((t) => t.i))
+    const hits = scored.map(({ turn, i }): Hit => {
+      const next = turns[i + 1]
+      const hit: Hit = { turn, snippet: snippet(turn.text, words) }
+      if (turn.who === "You" && next?.who === "Claude" && !shown.has(i + 1)) {
+        hit.reply = { turn: next, snippet: snippet(next.text, words) }
+      }
+      return hit
+    })
+    matches.push({ session, turns: hits })
   }
   return matches
 }

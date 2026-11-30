@@ -60,6 +60,23 @@ test("search: this plugin's own commands, and the replies to them, aren't search
   ])
   assert.deepEqual(findSessions([s], ["login"]), [])
   assert.equal(findSessions([s], ["build"]).length, 1)
+  // The title is the first prompt, here a find command: it doesn't count either.
+  const own = session("/session-logger:find peru", [
+    ["/session-logger:find peru", "Found one."],
+    ["Thanks", "You're welcome."],
+  ])
+  assert.deepEqual(findSessions([own], ["peru"]), [])
+})
+
+test("search: a matching prompt comes with Claude's reply, even when the reply doesn't match", () => {
+  const s = session("peru", [["What is the capital of Peru?", "Lima"]])
+  const [match] = findSessions([s], ["peru"])
+  assert.equal(match?.turns.length, 1)
+  assert.equal(match?.turns[0]?.reply?.snippet, "Lima")
+  // A reply that matches itself is shown once, as its own turn.
+  const both = findSessions([session("both", [["Peru?", "Peru is in South America."]])], ["peru"])
+  assert.equal(both[0]?.turns.length, 2)
+  assert.equal(both[0]?.turns[0]?.reply, undefined)
 })
 
 test("search: snippet cuts long text around the first match", () => {
@@ -141,6 +158,19 @@ test("cli: recent lists the newest sessions first, and --limit caps them", () =>
   assert.match(out, /^The 1 most recent of 2 sessions in all projects:/)
   assert.equal(out.match(/^- /gm)?.length, 1)
   assert.match(cli(box, project(box, "empty"), "recent", "--here").out, /No logged sessions in this project yet/)
+})
+
+test("cli: sessions that only ran this plugin's commands are left out; answers come with the prompt", () => {
+  const box = sandbox()
+  const app = project(box, "app")
+  converse(box, app, "What is the capital of Peru?", "Lima")
+  converse(box, app, "/session-logger:find peru", "One session asked about Peru.")
+  converse(box, app, "/session-logger:view", "Opened it.")
+
+  const found = cli(box, app, "find", "--", "peru")
+  assert.match(found.out, /^1 of 1 session in all projects contains "peru"/)
+  assert.match(found.out, /^- \d\d:\d\d You: What is the capital of Peru\?\n {2}\d\d:\d\d Claude: Lima$/m)
+  assert.match(cli(box, app, "recent").out, /^The 1 most recent of 1 session in all projects:/)
 })
 
 test("cli: logs from 0.2.0, inside the project, are found too", () => {

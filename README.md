@@ -96,11 +96,13 @@ skill.
 
 Searches are word matches, not AI guesses: a session matches if it contains
 every word, in any case, and words match inside longer words ("auth" finds
-"OAuth"). Say "in this project" to search only the current one.
+"OAuth"). Say "in this project" to search only the current one. Sessions
+that only ran these commands are left out of `find`, `recent` and `view`.
 
 **What gets sent where.** `find` and `recent` print the matching parts of
 your logs into the conversation, so, like any file Claude reads, they are sent
-to Claude. They print only the matching turns, shortened, never a whole log.
+to Claude. They print only the matching turns, and Claude's reply to each matching
+prompt, shortened, never a whole log.
 `view` sends nothing anywhere: see below.
 
 ### The browser view

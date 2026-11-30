@@ -110,7 +110,7 @@ Two plugin skills, which Claude Code shows as slash commands:
 
 | Command | What it does |
 | --- | --- |
-| `/session-logger:find <words>` | Sessions whose turns contain all the words (any case), newest first, with each matching turn shortened around the match and the log's path. All projects; Claude adds `--here` when you ask about this project. |
+| `/session-logger:find <words>` | Sessions whose turns contain all the words (any case), newest first, with each matching turn (and Claude's reply to a matching prompt) shortened around the match and the log's path. Sessions that only ran this plugin's commands are left out. All projects; Claude adds `--here` when you ask about this project. |
 | `/session-logger:recent [n]` | The last `n` sessions (default 10), with title, project, start time and turn count. |
 
 - Claude also uses `find` on its own when you ask things like "what did we
@@ -125,8 +125,8 @@ Two plugin skills, which Claude Code shows as slash commands:
 - Search reads every log under the logs root, plus the current project's
   `SESSION_LOGGER_DIR` and its old `docs/sessions/logs/`, if they exist.
 - **Privacy:** what `find` and `recent` print goes into your Claude
-  conversation, like any file Claude reads. Only the matching turns are
-  printed, never whole logs. The README says this plainly.
+  conversation, like any file Claude reads. Only the matching turns, and the replies to
+  matching prompts, are printed, never whole logs. The README says this plainly.
 
 Verified on Claude Code 2.1.332: in a plugin skill, `${CLAUDE_PLUGIN_ROOT}`
 and `$ARGUMENTS` are substituted, but inline `` !`command` `` lines are not

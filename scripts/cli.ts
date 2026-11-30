@@ -76,13 +76,13 @@ function scope(here: boolean): string {
 
 function find(env: Env, cwd: string, opts: Options): CliResult {
   const words = searchWords(opts.words)
-  if (!words.length) return { out: `Give some words to search for.\n\n${USAGE}`, code: 2 }
+  if (!words.length) return { out: `Give some words to search for.\n\n${USAGE}\n`, code: 2 }
   const sessions = loadSessions(logFolders(env, cwd, opts.here))
   const matches = findSessions(sessions, words)
   const quoted = words.map((w) => `"${w}"`).join(", ")
   if (!matches.length) {
     return {
-      out: `No sessions in ${scope(opts.here)} contain ${quoted} (searched ${sessionCount(sessions.length)}).`,
+      out: `No sessions in ${scope(opts.here)} contain ${quoted} (searched ${sessionCount(sessions.length)}).\n`,
       code: 0,
     }
   }
@@ -96,7 +96,10 @@ function find(env: Env, cwd: string, opts: Options): CliResult {
   for (const { session, turns } of shown) {
     out.push(`## ${when(session)} · ${projectName(session)} · ${titleOf(session)}`, "")
     out.push(`Log: ${session.file}`, "")
-    for (const { turn, snippet } of turns) out.push(`- ${turn.time} ${turn.who}: ${snippet}`)
+    for (const { turn, snippet, reply } of turns) {
+      out.push(`- ${turn.time} ${turn.who}: ${snippet}`)
+      if (reply) out.push(`  ${reply.turn.time} Claude: ${reply.snippet}`)
+    }
     out.push("")
   }
   return { out: out.join("\n").trimEnd() + "\n", code: 0 }
