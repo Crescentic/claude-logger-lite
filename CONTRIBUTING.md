@@ -59,6 +59,9 @@ goes wrong, look in `~/.claude/hooks-logs/<date>.jsonl`.
 | `.claude-plugin/marketplace.json` | Lets this repo be added as a marketplace |
 | `hooks/hooks.json` | Which Claude Code events run the script |
 | `scripts/hook.mjs` | Entry point the hooks run. Plain JavaScript, so it can report an unsupported Node instead of crashing |
+| `scripts/cli.mjs`, `scripts/cli.ts` | The `find`, `recent` and `view` commands the skills run |
+| `skills/*/SKILL.md` | The plugin's skills: `/session-logger:find`, `recent` and `view` |
+| `scripts/viewer/` | The browser view's stylesheet and script, inlined into `sessions.html` |
 | `scripts/logger.ts` | `run()` and the per-event logic (start, tool, stop, end) |
 | `scripts/lib/types.ts` | Hook input and stored event types |
 | `scripts/lib/paths.ts` | Where things are kept, and the debug log |
@@ -71,8 +74,12 @@ goes wrong, look in `~/.claude/hooks-logs/<date>.jsonl`.
 | `scripts/lib/files.ts` | Locking, safe (temp file + rename) writes, folder checks |
 | `scripts/lib/render.ts` | Events → Markdown, and reading a log back. Pure, so it's easy to unit test |
 | `scripts/lib/write.ts` | Rebuilds the Markdown log from the event file |
+| `scripts/lib/search.ts` | Finds log folders, reads sessions back, word search |
+| `scripts/lib/viewer.ts` | Builds `sessions.html` |
+| `scripts/lib/open.ts` | Opens a file in the default browser, where there is one |
 | `tests/hook.test.ts` | End-to-end tests that run the real hook as a subprocess |
 | `tests/lib.test.ts` | Fast in-process unit tests for the pure helpers |
+| `tests/cli.test.ts` | Search, the commands and the browser view |
 | `tsconfig.json` | Type checking settings (`tsc` never emits files) |
 
 ## Making a change
