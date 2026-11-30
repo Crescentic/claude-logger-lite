@@ -6,6 +6,9 @@
 //   tool    PostToolUse        files touched and commands run (full mode)
 //   stop    Stop               Claude's reply at the end of a turn
 //   end     SessionEnd         end time, and the final git status (full mode)
+// and two that the hooks start in the background (see lib/summary.ts):
+//   summarize <session id>     a model's summary of one session
+//   catch-up                   summaries for sessions that never ended cleanly
 // It must never block or break a session, so every failure is swallowed and
 // noted in the debug log. It must also print nothing: UserPromptSubmit output
 // would be added to Claude's context.
@@ -18,6 +21,7 @@ import { finalStatus } from "./lib/git.ts"
 import { debugLog } from "./lib/paths.ts"
 import { readSettings, type Settings } from "./lib/settings.ts"
 import { appendEvent, ensureSession, pruneOldState, readEvents } from "./lib/store.ts"
+import { catchUp, catchUpDue, needsSummary, startInBackground, summarizeSession } from "./lib/summary.ts"
 import {
   ofType,
   type CmdEvent,
@@ -97,6 +101,7 @@ export function handle(event: string | undefined, input: HookInput, env: Env): v
     }
     pruneOldState(env)
     writeLog(env, file)
+    if (readSettings(env).summary && catchUpDue(env)) startInBackground(env, ["catch-up"])
     return
   }
 
@@ -147,6 +152,7 @@ export function handle(event: string | undefined, input: HookInput, env: Env): v
     }
     writeLog(env, file)
     debugLog(env, { level: "END", session_id: id, file: start?.log })
+    if (settings.summary && start && needsSummary(start, readEvents(file))) startInBackground(env, ["summarize", id])
     return
   }
 
@@ -155,6 +161,15 @@ export function handle(event: string | undefined, input: HookInput, env: Env): v
 
 export function run(argv: string[], env: Env, stdinText: string): void {
   if (env.SESSION_LOGGER_DISABLE === "1") return
+  const [command, arg] = argv
+  if (command === "summarize") {
+    if (arg && SESSION_ID.test(arg)) summarizeSession(env, arg)
+    return
+  }
+  if (command === "catch-up") {
+    catchUp(env)
+    return
+  }
   let input: unknown
   try {
     input = JSON.parse(stdinText || "{}")

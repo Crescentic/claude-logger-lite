@@ -3,7 +3,7 @@
 
 import path from "node:path"
 import type { LogMode } from "./settings.ts"
-import { ofType, type ReplyEvent, type SessionEvent, type StartEvent } from "./types.ts"
+import { ofType, TASK_STATUSES, type ReplyEvent, type SessionEvent, type StartEvent, type Summary, type Task } from "./types.ts"
 
 const LATE_NOTE = "Logging began mid-session"
 
@@ -70,17 +70,68 @@ function conversation(events: SessionEvent[]): string[] {
 
 const TITLE_LENGTH = 100
 const YOU_HEADING = /^### \d\d:\d\d — You$/gm
+/** Prompts that ran this plugin's own commands, such as `/session-logger:find`. */
+export const OWN_COMMAND = /^\/session-logger:/
 
-/** The session's title: its first prompt, on one line. "" before the first prompt. */
-export function sessionTitle(start: StartEvent, events: SessionEvent[]): string {
-  if (start.carried?.title) return start.carried.title
+/** The session's first prompt, on one line. "" before the first prompt. */
+export function firstPrompt(start: StartEvent, events: SessionEvent[]): string {
+  const carried = start.carried
+  if (carried) return carried.firstPrompt || carried.title || ""
   const [first] = ofType(events, "prompt")
   return first ? oneLine(first.text, TITLE_LENGTH) : ""
 }
 
-function promptCount(start: StartEvent, events: SessionEvent[]): number {
+/** The latest summary: one made in this session's events, or one kept from its log. */
+export function latestSummary(start: StartEvent, events: SessionEvent[]): Summary | undefined {
+  return ofType(events, "summary").at(-1) ?? start.carried?.summary
+}
+
+/** The session's title: its summary's title, else its first prompt. "" before the first prompt. */
+export function sessionTitle(start: StartEvent, events: SessionEvent[]): string {
+  return latestSummary(start, events)?.title || firstPrompt(start, events)
+}
+
+export function promptCount(start: StartEvent, events: SessionEvent[]): number {
   const carried = start.carried?.conversation?.match(YOU_HEADING)?.length ?? 0
   return carried + ofType(events, "prompt").length
+}
+
+/** A table cell: one line, with `|` escaped. */
+function cell(text: string, max: number): string {
+  return oneLine(text, max).replace(/\|/g, "\\|")
+}
+
+/** Splits a table row into cells, undoing `cell`. */
+function cells(row: string): string[] {
+  return row
+    .replace(/^\||\|$/g, "")
+    .split(/(?<!\\)\|/)
+    .map((c) => c.trim().replace(/\\\|/g, "|"))
+}
+
+const SUMMARY_HEADING = "## Summary"
+const TASK_HEADER = ["| You asked | What was done | Status |", "| --- | --- | --- |"]
+
+function summarySection(summary: Summary | undefined): string[] {
+  if (!summary) return []
+  const out = [SUMMARY_HEADING, "", oneLine(summary.summary, 1000), ""]
+  if (summary.tasks.length) {
+    out.push(...TASK_HEADER)
+    for (const t of summary.tasks) out.push(`| ${cell(t.asked, 300)} | ${cell(t.done, 300)} | ${t.status} |`)
+    out.push("")
+  }
+  return out
+}
+
+/** Front matter lines shared by both layouts. */
+function titleLines(start: StartEvent, events: SessionEvent[]): string[] {
+  const summary = latestSummary(start, events)
+  const lines = [`title: ${yamlString(sessionTitle(start, events))}`]
+  if (summary) {
+    lines.push(`summary: ${yamlString(oneLine(summary.summary, 1000))}`)
+    lines.push(`first_prompt: ${yamlString(firstPrompt(start, events))}`)
+  }
+  return lines
 }
 
 function restartNotes(start: StartEvent, events: SessionEvent[]): string[] {
@@ -103,7 +154,7 @@ function renderConversation(start: StartEvent, events: SessionEvent[]): string {
   const out = [
     "---",
     `session_id: ${yamlString(start.sessionId)}`,
-    `title: ${yamlString(sessionTitle(start, events))}`,
+    ...titleLines(start, events),
     `project: ${yamlString(start.root)}`,
     `started: ${yamlString(start.t)}`,
     `ended: ${yamlString(end ? end.t : "")}`,
@@ -116,6 +167,7 @@ function renderConversation(start: StartEvent, events: SessionEvent[]): string {
   const notes = restartNotes(start, events)
   if (start.late) notes.unshift(`_${LATE_NOTE}._`)
   if (notes.length) out.push(notes.join("  \n"), "")
+  out.push(...summarySection(latestSummary(start, events)))
   if (start.carried?.conversation) out.push(start.carried.conversation, "")
   out.push(...conversation(events))
   return out.join("\n").trimEnd() + "\n"
@@ -134,7 +186,7 @@ function renderFull(start: StartEvent, events: SessionEvent[], maxCommand: numbe
   const out = [
     "---",
     `session_id: ${yamlString(start.sessionId)}`,
-    `title: ${yamlString(sessionTitle(start, events))}`,
+    ...titleLines(start, events),
     `project: ${yamlString(start.root)}`,
     `cwd: ${yamlString(start.cwd)}`,
     `git_repo: ${yamlString(start.repo)}`,
@@ -154,6 +206,8 @@ function renderFull(start: StartEvent, events: SessionEvent[], maxCommand: numbe
   ]
   const carried = start.carried
 
+  const summary = summarySection(latestSummary(start, events))
+  if (summary.length) out.push("", ...summary.slice(0, -1))
   out.push("", "## Conversation", "")
   if (carried?.conversation) out.push(carried.conversation, "")
   out.push(...conversation(events))
@@ -201,6 +255,10 @@ export function render(
 export interface ParsedLog {
   sessionId: string
   title: string
+  /** The first prompt: from `first_prompt` when the title is a summary's, else the title. */
+  firstPrompt: string
+  /** The summary, if the log has one. */
+  summary?: Summary
   started: string
   late: boolean
   /** The Conversation section's Markdown, verbatim. */
@@ -268,6 +326,28 @@ function sectionEntries(md: string, heading: string): string[] {
     .filter((line) => line.startsWith("- "))
 }
 
+/**
+ * The summary from a log's front matter and its Summary section (in `notes`,
+ * the part above the conversation). Rows that don't parse are skipped.
+ */
+function parseSummary(md: string, notes: string, title: string): Summary | undefined {
+  const text = frontMatterValue(md, "summary")
+  if (!text) return undefined
+  const tasks: Task[] = []
+  const at = notes.indexOf(`\n${SUMMARY_HEADING}\n`)
+  if (at !== -1) {
+    const lines = notes.slice(at).split("\n")
+    const tableAt = lines.indexOf(TASK_HEADER[1] ?? "")
+    for (const line of tableAt === -1 ? [] : lines.slice(tableAt + 1)) {
+      if (!line.startsWith("|")) break
+      const [asked = "", done = "", status = ""] = cells(line)
+      const known = TASK_STATUSES.find((s) => s === status)
+      if (asked && known) tasks.push({ asked, done, status: known })
+    }
+  }
+  return { title, summary: text, tasks }
+}
+
 /** Reads back a log's session details and entry lines. Lines are kept verbatim. */
 export function parseLog(md: string): ParsedLog {
   const { header, conversation, rest } = splitLog(md)
@@ -275,9 +355,13 @@ export function parseLog(md: string): ParsedLog {
   // could contain the same words.
   const fmEnd = header.startsWith("---\n") ? header.indexOf("\n---", 3) : -1
   const notes = fmEnd === -1 ? header : header.slice(fmEnd + 4)
+  const title = frontMatterValue(md, "title")
+  const summary = parseSummary(md, notes, title)
   return {
     sessionId: frontMatterValue(md, "session_id"),
-    title: frontMatterValue(md, "title"),
+    title,
+    firstPrompt: summary ? frontMatterValue(md, "first_prompt") : title,
+    ...(summary ? { summary } : {}),
     started: frontMatterValue(md, "started"),
     late: notes.toLowerCase().includes(LATE_NOTE.toLowerCase()),
     conversation,

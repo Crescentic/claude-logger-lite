@@ -52,8 +52,12 @@ export interface StartEvent {
 export interface CarriedEntries {
   /** When the event file was recreated. */
   at: string
-  /** The log's title (its first prompt), from its front matter. */
+  /** The log's title, from its front matter. */
   title?: string
+  /** The log's first prompt, when its title came from a summary. */
+  firstPrompt?: string
+  /** The log's summary, if it had one. */
+  summary?: Summary
   /** The Conversation section's Markdown, verbatim. */
   conversation?: string
   files: string[]
@@ -120,8 +124,43 @@ export interface EndEvent {
   gitError?: string
 }
 
+export type TaskStatus = "done" | "partly done" | "not done" | "answered"
+export const TASK_STATUSES: readonly TaskStatus[] = ["done", "partly done", "not done", "answered"]
+
+/** One thing the user asked for in a session, as the summary model saw it. */
+export interface Task {
+  asked: string
+  done: string
+  status: TaskStatus
+}
+
+/** What a summary holds. */
+export interface Summary {
+  title: string
+  summary: string
+  tasks: Task[]
+}
+
+/** A model's summary of the session so far (see lib/summary.ts). */
+export interface SummaryEvent extends Summary {
+  type: "summary"
+  t: string
+  model: string
+  /** How many prompts the summary covers; a session continued after it gets a new one. */
+  prompts: number
+}
+
+/** A summary attempt that failed. Three in a row and the session isn't tried again. */
+export interface SummaryErrorEvent {
+  type: "summary-error"
+  t: string
+  error: string
+}
+
 export type SessionEvent =
   | StartEvent
+  | SummaryEvent
+  | SummaryErrorEvent
   | PromptEvent
   | ReplyEvent
   | FileEvent

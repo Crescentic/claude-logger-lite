@@ -106,6 +106,8 @@ function startEvent(env: Env, sessionId: string, cwd: string, opts: StartOptions
       start.carried = {
         at: t,
         title: existing.log.title,
+        firstPrompt: existing.log.firstPrompt,
+        ...(existing.log.summary ? { summary: existing.log.summary } : {}),
         conversation: existing.log.conversation,
         files: existing.log.files,
         commands: existing.log.commands,

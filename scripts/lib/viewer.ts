@@ -49,6 +49,7 @@ export function renderViewer(sessions: Session[], generated: string): string {
     started: s.started,
     file: s.file,
     turns: s.turns,
+    summary: s.summary ?? null,
   }))
   const projects = new Set(data.map((d) => d.projectName)).size
   const css = fs.readFileSync(path.join(ASSETS, "viewer.css"), "utf8")

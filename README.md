@@ -7,6 +7,10 @@ A Claude Code plugin that keeps a Markdown log of each session: **what you
 asked Claude, and what Claude replied**. One file per session, written as the
 session goes, so a crashed or still-running session still has a log.
 
+When a session ends, a small model (Haiku) adds a **title, a short summary and
+a task list**: each thing you asked, what was done, and whether it got done.
+The log file is named after that title.
+
 Logs are kept outside your projects, in `~/.claude/session-logger/logs/`, so
 they can't be committed or pushed by accident.
 
@@ -23,16 +27,20 @@ Find a past conversation by asking Claude (`/session-logger:find`), or read
 them all in your browser (`/session-logger:view`). See
 [Finding and reading past conversations](#finding-and-reading-past-conversations).
 
-No dependencies and no network calls: everything stays on your machine.
+No dependencies. Logs stay on your machine. The only thing sent anywhere is
+each finished session, to your own Claude account for its summary; see
+[Summaries](#summaries) to turn that off.
 
 ```
-~/.claude/session-logger/logs/my-app-3f2a91c4/2026-11-13_0714_add-a-login-page-with-email_de810c3a.md
+~/.claude/session-logger/logs/my-app-3f2a91c4/2026-11-13_0714_email-and-password-login-page_de810c3a.md
 ```
 
 ~~~markdown
 ---
 session_id: "de810c3a-05d0-453e-ad4b-df24433d92b4"
-title: "Add a login page with email and password."
+title: "Email and password login page"
+summary: "Added a login page that validates email and password, with passing tests."
+first_prompt: "Add a login page with email and password."
 project: "D:\\work\\my-app"
 started: "2026-11-13T07:14:25.937Z"
 ended: "2026-11-13T07:31:02.118Z"
@@ -40,6 +48,14 @@ prompts: 1
 ---
 
 # Claude Code Session: my-app
+
+## Summary
+
+Added a login page that validates email and password, with passing tests.
+
+| You asked | What was done | Status |
+| --- | --- | --- |
+| Add a login page with email and password | Added `src/login.ts` with a validated form; tests pass | done |
 
 ### 07:14 — You
 
@@ -133,6 +149,9 @@ Set these as environment variables, or in the `env` block of
 | `SESSION_LOGGER_REPLIES` | `final` | `final` keeps Claude's final message for each turn. `all` keeps every message Claude wrote during the turn, such as "Let me check the tests" before running them. |
 | `SESSION_LOGGER_DIR` | `~/.claude/session-logger/logs/<project>/` | Where logs go. A relative path is taken from the project's git root (or the working directory outside git); an absolute one is used as given. See [Where logs go](#where-logs-go). |
 | `SESSION_LOGGER_MAX_COMMAND` | `500` | Longest command text kept in a full log, in characters. |
+| `SESSION_LOGGER_SUMMARY` | `on` | `off` turns [summaries](#summaries) off: no model is called. |
+| `SESSION_LOGGER_SUMMARY_MODEL` | `haiku` | The model that writes summaries: any name `claude --model` accepts. |
+| `SESSION_LOGGER_CLAUDE` | Claude Code itself | Path to the `claude` executable for summaries, if they report that Claude Code can't be found. |
 | `SESSION_LOGGER_NO_OPEN` | off | Set to `1` so `/session-logger:view` prints the page's link instead of opening a browser. |
 | `SESSION_LOGGER_DISABLE` | off | Set to `1` to turn logging off. |
 
@@ -232,6 +251,45 @@ left there, and `find`, `recent` and `view` still read them for the project
 you're in. Move them into the project's folder under
 `~/.claude/session-logger/logs/` to see them from every project.
 
+## Summaries
+
+When a session ends, the plugin asks a small model (Haiku, by default) to
+read the conversation and write:
+
+- a **title** of 3 to 8 words, which also becomes the log's file name;
+- a **summary** of 1 to 3 sentences;
+- a **task list**: each thing you asked, what was done, and its status
+  (`done`, `partly done`, `not done` or `answered`).
+
+They go at the top of the log, in `INDEX.md`, in `/session-logger:recent`
+and the browser view, and `/session-logger:find` searches them. The first
+prompt is kept as `first_prompt`.
+
+**How it runs.** It runs Claude Code (`claude -p`) in the background, with
+your existing login, so there's no API key to set up and quitting isn't slowed
+down. It usually takes a few seconds and costs a fraction of a cent; on a
+Claude subscription it counts toward your usage like any small request. A
+session closed without ending cleanly (a closed terminal, a crash) is
+summarized when you next start Claude Code, if it's from the last three days.
+A session you continue later is summarized again when it ends.
+
+**What is sent.** The session's prompts and replies (in a [full log](#full-log),
+also its file paths and commands), to the same Claude account and provider
+your session already used, and nowhere else. Very long replies are shortened.
+The summary run keeps no session history, and its result is written only to
+your local log.
+
+**What the model can do:** nothing but answer. It runs with no tools, no MCP
+servers, no plugins or hooks and no settings, outside your project, so text
+in a log can at worst produce a wrong summary. Its answer is checked before
+use.
+
+**If it fails** (offline, not logged in, over your usage limit, Claude Code
+not found), the log keeps its first-prompt title and nothing else changes. The
+reason goes to the debug log, and it's tried again at most three times.
+
+To turn summaries off, set `SESSION_LOGGER_SUMMARY=off`.
+
 ## What it records, and what it doesn't
 
 - **Your prompts:** everything you type to Claude, word for word.
@@ -249,7 +307,8 @@ you're in. Move them into the project's folder under
 
 **Logs can contain secrets.** Anything you paste into a prompt, anything
 Claude repeats in a reply, and (in a full log) any token in a command lands in
-the log as is. That is why logs are kept outside your projects. Copies are
+the log as is. That is why logs are kept outside your projects. Summaries are
+told never to repeat secrets, but treat them like the rest of the log. Copies are
 also kept in `~/.claude/session-logger/sessions/` for 30 days (see
 below).
 
@@ -263,7 +322,7 @@ Five hooks call `scripts/hook.mjs`, which loads `scripts/logger.ts`:
 | `UserPromptSubmit` | Your prompt |
 | `PostToolUse` | Full log only: files touched and commands run |
 | `Stop` | Claude's reply when it finishes a turn |
-| `SessionEnd` | When the session ended (full log: final git status) |
+| `SessionEnd` | When the session ended (full log: final git status); starts the summary |
 
 In the default mode, the `PostToolUse` hook still runs after each tracked tool
 call, because a plugin can't switch its hooks off with a setting, but it exits
@@ -300,6 +359,10 @@ event files are deleted after 30 days without activity.
   exists.
 - Nothing is logged for a session whose working folder doesn't exist, and the
   plugin never creates a project folder just to hold a log.
+- Summaries run as `hook.mjs summarize <session id>`, started detached by the
+  `SessionEnd` hook, and `hook.mjs catch-up`, started by `SessionStart` at
+  most once every ten minutes. They add a `summary` (or `summary-error`)
+  event to the session's event file and rebuild the log.
 - The hook never fails or slows a session on purpose: errors are swallowed,
   and it always exits 0. Problems go to
   `~/.claude/hooks-logs/<date>.jsonl` (`level: "ERROR"` or `"SKIP"`).

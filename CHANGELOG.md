@@ -35,6 +35,15 @@ installed copies need updating, so every release bumps it there and in
 
 ### Added
 
+- **Session summaries, on by default.** When a session ends, a small model
+  (Haiku) writes a title, a 1 to 3 sentence summary and a task list (what you
+  asked, what was done, its status) at the top of the log, and the log is
+  renamed after the title. It runs `claude -p` in the background with your
+  existing login, with no tools, plugins or settings. It sends the session's
+  prompts and replies to the Claude account the session already used.
+  Sessions that didn't end cleanly are summarized at the next start, if from
+  the last three days. Turn off with `SESSION_LOGGER_SUMMARY=off`; pick the
+  model with `SESSION_LOGGER_SUMMARY_MODEL`.
 - `/session-logger:find <words>`: finds past sessions containing every word,
   across projects, and answers from them. Claude also uses it on its own when
   you ask about an earlier session.

@@ -98,7 +98,7 @@ interface Box {
 function sandbox(): Box {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), "session-logger-cli-"))
   const config = path.join(base, "config")
-  const env: Env = { ...process.env, CLAUDE_CONFIG_DIR: config }
+  const env: Env = { ...process.env, CLAUDE_CONFIG_DIR: config, SESSION_LOGGER_SUMMARY: "off" }
   for (const key of ["SESSION_LOGGER_DIR", "SESSION_LOGGER_DISABLE", "SESSION_LOGGER_MODE"]) delete env[key]
   return { base, config, env }
 }
