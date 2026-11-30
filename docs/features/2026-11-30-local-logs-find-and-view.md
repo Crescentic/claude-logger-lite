@@ -146,9 +146,8 @@ browser.
   stops it loading or sending anything. The logs are embedded as JSON with
   `<` escaped, and the Markdown renderer escapes all HTML and only links
   `http:`/`https:` URLs, so text in a prompt or reply can't run as code.
-- **Opening it:** the script launches the browser itself with `start`
-  (Windows), `open` (macOS), `xdg-open` (Linux) or `wslview`/`explorer.exe`
-  (WSL). It always prints the `file://` link too, which is what you use over
+- **Opening it:** the script launches the browser itself with `explorer.exe`
+  (Windows), `open` (macOS), `xdg-open` (Linux) or `wslview` (WSL). It always prints the `file://` link too, which is what you use over
   SSH, in a headless Linux, or in Claude Code on the web.
 - It's a snapshot: running the command again refreshes it.
 
