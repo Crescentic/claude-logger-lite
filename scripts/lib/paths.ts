@@ -28,12 +28,25 @@ export function logsRoot(env: Env): string {
 }
 
 /**
+ * The path with symlinks followed and, on Windows, short names (`RUNNER~1`)
+ * expanded, so one project gets one folder however its path is spelled. A
+ * path that doesn't exist is only made absolute.
+ */
+function realPath(p: string): string {
+  try {
+    return fs.realpathSync.native(p)
+  } catch {
+    return path.resolve(p)
+  }
+}
+
+/**
  * A project's folder name under `logsRoot`: its folder name, for people
  * browsing, and a hash of its full path, so two projects named `app` don't
  * share a folder.
  */
 export function projectFolderName(root: string, platform: NodeJS.Platform = process.platform): string {
-  const resolved = path.resolve(root)
+  const resolved = realPath(root)
   // Windows and macOS paths are case-insensitive: `D:\App` and `d:\app` are one project.
   const key = platform === "win32" || platform === "darwin" ? resolved.toLowerCase() : resolved
   const hash = createHash("sha256").update(key).digest("hex").slice(0, 8)
