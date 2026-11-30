@@ -9,7 +9,9 @@ import path from "node:path"
 import { spawnSync } from "node:child_process"
 import { fileURLToPath } from "node:url"
 import { findSessions, searchWords, snippet, splitTurns, type Session } from "../scripts/lib/search.ts"
+import { opener } from "../scripts/lib/open.ts"
 import type { Env } from "../scripts/lib/types.ts"
+import { renderViewer } from "../scripts/lib/viewer.ts"
 
 const HOOK = fileURLToPath(new URL("../scripts/hook.mjs", import.meta.url))
 const CLI = fileURLToPath(new URL("../scripts/cli.mjs", import.meta.url))
@@ -161,4 +163,41 @@ test("cli: bad usage says how to use it", () => {
     assert.equal(r.code, 2, args.join(" "))
     assert.match(r.out, /Usage:/)
   }
+})
+
+// ---------- view ----------
+
+test("viewer: a reply can't break out of the page's data or run as code", () => {
+  const s = session("t", [["Hi </script><script>alert(1)</script>", "<img src=x onerror=alert(1)> [x](javascript:alert(1))"]])
+  const html = renderViewer([s], "2026-11-30T05:00:00.000Z")
+  const data = /<script type="application\/json" id="data">([\s\S]*?)<\/script>/.exec(html)?.[1] ?? ""
+  assert.doesNotMatch(data, /</, "every < in the data is escaped")
+  assert.equal(JSON.parse(data)[0].turns[0].text, "Hi </script><script>alert(1)</script>")
+  assert.equal(html.match(/<script/g)?.length, 2, "only the page's own two script elements")
+  assert.match(html, /<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">/)
+})
+
+test("viewer: the browser is only opened where there is one", () => {
+  assert.deepEqual(opener("/f.html", {}, "darwin"), { command: "open", args: ["/f.html"] })
+  assert.deepEqual(opener("C:\\f.html", {}, "win32"), { command: "explorer.exe", args: ["C:\\f.html"] })
+  assert.deepEqual(opener("/f.html", { DISPLAY: ":0" }, "linux", "Linux version 6.8.0-azure"), { command: "xdg-open", args: ["/f.html"] })
+  assert.deepEqual(opener("/f.html", { WSL_DISTRO_NAME: "Ubuntu" }, "linux"), { command: "wslview", args: ["/f.html"] })
+  assert.ok("skip" in opener("/f.html", {}, "linux", "Linux version 6.8.0"), "no display")
+  assert.equal((opener("/f.html", {}, "linux", "Linux version 5.15.0-microsoft-standard-WSL2") as { command: string }).command, "wslview")
+  assert.ok("skip" in opener("/f.html", { SSH_CONNECTION: "1 2 3 4" }, "darwin"))
+  assert.ok("skip" in opener("/f.html", { SESSION_LOGGER_NO_OPEN: "1" }, "darwin"))
+})
+
+test("cli: view writes one page with every session and prints its link", () => {
+  const box = sandbox()
+  box.env.SESSION_LOGGER_NO_OPEN = "1"
+  converse(box, project(box, "app"), "How should we do auth?", "Use OAuth.")
+  converse(box, project(box, "api"), "Fix the flaky test", "Fixed.")
+  const r = cli(box, box.base, "view")
+  assert.equal(r.code, 0)
+  assert.match(r.out, /with 2 sessions\.\nNot opened in a browser: SESSION_LOGGER_NO_OPEN is set\. Open this link: file:\/\/\S+sessions\.html/)
+  const html = fs.readFileSync(path.join(box.config, "session-logger", "logs", "sessions.html"), "utf8")
+  assert.match(html, /How should we do auth\?/)
+  assert.match(html, /Fix the flaky test/)
+  assert.match(html, /2 sessions · 2 projects/)
 })

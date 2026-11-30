@@ -1,7 +1,7 @@
 # Local logs you can find and view
 
 **Date:** 2026-11-30
-**Status:** In progress
+**Status:** Implemented, in review
 **Branch:** `feat/conversation-log` (steps 1–2), then `feat/find-and-view` (steps 3–4)
 
 ## Problem

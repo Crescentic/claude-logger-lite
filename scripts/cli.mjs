@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Entry point for the plugin's commands (find, recent): `node cli.mjs <command> ...`.
+// Entry point for the plugin's commands (find, recent, view): `node cli.mjs <command> ...`.
 // The skills in ../skills run it; see cli.ts for the commands.
 //
 // Plain JavaScript for the same reason as hook.mjs: on a Node too old to run

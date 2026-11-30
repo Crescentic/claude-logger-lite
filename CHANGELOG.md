@@ -31,10 +31,18 @@ installed copies need updating, so every release bumps it there and in
 - In the default mode, git is asked only for the project root, and the
   `PostToolUse` hook exits before loading anything.
 - Logs now contain prompts and replies, which can include anything pasted into
-  them. The log folder still ignores itself in git by default.
+  them.
 
 ### Added
 
+- `/session-logger:find <words>`: finds past sessions containing every word,
+  across projects, and answers from them. Claude also uses it on its own when
+  you ask about an earlier session.
+- `/session-logger:recent [n]`: lists the latest sessions.
+- `/session-logger:view`: writes one self-contained page with every
+  conversation, searchable, and opens it in the browser. No server; the page
+  can't load or send anything. `SESSION_LOGGER_NO_OPEN=1` prints its link
+  instead.
 - `INDEX.md` in each project's log folder lists its sessions, newest first.
 - **Conversation log.** Prompts come from a new `UserPromptSubmit` hook;
   replies from the `Stop` hook.

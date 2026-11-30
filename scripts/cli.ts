@@ -2,13 +2,20 @@
 //
 //   find [--here] [--limit N] [--] <words...>   sessions containing every word
 //   recent [--here] [--limit N]                 the latest sessions
+//   view [--no-open]                            writes sessions.html and opens it
 //
 // Output is plain Markdown for Claude to read and answer from. Only the
 // matching parts of a log are printed, never a whole log.
 
 import path from "node:path"
+import { pathToFileURL } from "node:url"
+import { writeFileAtomic } from "./lib/files.ts"
+import { guard } from "./lib/logdir.ts"
+import { openFile } from "./lib/open.ts"
+import { logsRoot } from "./lib/paths.ts"
 import { findSessions, loadSessions, logFolders, searchWords, type Session } from "./lib/search.ts"
 import type { Env } from "./lib/types.ts"
+import { renderViewer } from "./lib/viewer.ts"
 
 export interface CliResult {
   out: string
@@ -25,6 +32,7 @@ const USAGE = [
   "Usage:",
   "  cli.mjs find [--here] [--limit N] [--] <words...>",
   "  cli.mjs recent [--here] [--limit N]",
+  "  cli.mjs view [--no-open]",
 ].join("\n")
 
 function parseOptions(args: string[], defaultLimit: number): Options | string {
@@ -107,8 +115,28 @@ function recent(env: Env, cwd: string, opts: Options): CliResult {
   return { out: out.join("\n") + "\n", code: 0 }
 }
 
+function view(env: Env, cwd: string, args: string[]): CliResult {
+  const unknown = args.find((a) => a !== "--no-open")
+  if (unknown) return { out: `Unknown option ${unknown}\n\n${USAGE}\n`, code: 2 }
+  const sessions = loadSessions(logFolders(env, cwd, false))
+  // The page holds every conversation, so its folder gets the same git
+  // protection as a log folder.
+  const dir = logsRoot(env)
+  if (!guard(env, dir)) {
+    return { out: `Not writing the page: git tracks files in ${dir}. Untrack them first.\n`, code: 1 }
+  }
+  const file = path.join(dir, "sessions.html")
+  writeFileAtomic(file, renderViewer(sessions, new Date().toISOString()))
+  const url = pathToFileURL(file).href
+  const out = [`Wrote ${file} with ${sessionCount(sessions.length)}.`]
+  const notOpened = args.includes("--no-open") ? "--no-open was given" : openFile(file, env)
+  out.push(notOpened ? `Not opened in a browser: ${notOpened}. Open this link: ${url}` : `Opened it in your default browser. Link: ${url}`)
+  return { out: out.join("\n") + "\n", code: 0 }
+}
+
 export function run(argv: string[], env: Env, cwd: string): CliResult {
   const [command, ...args] = argv
+  if (command === "view") return view(env, cwd, args)
   if (command === "find" || command === "recent") {
     const opts = parseOptions(args, 10)
     if (typeof opts === "string") return { out: `${opts}\n\n${USAGE}\n`, code: 2 }

@@ -52,7 +52,7 @@ function addToExclude(dir: string, prefix: string): void {
  * Creates `dir` and makes sure git ignores it. Returns false if git already
  * tracks something in it, so it must not be used.
  */
-function guard(env: Env, dir: string): boolean {
+export function guard(env: Env, dir: string): boolean {
   fs.mkdirSync(dir, { recursive: true })
   // Where `dir` sits inside its work tree, e.g. "docs/logs/". Fails outside one.
   const prefix = runGit(dir, ["rev-parse", "--show-prefix"])

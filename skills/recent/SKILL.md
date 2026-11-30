@@ -2,14 +2,14 @@
 name: recent
 description: List the user's most recent Claude Code sessions, which the session-logger plugin keeps as local Markdown logs. Use when the user asks what they worked on recently, or for their last sessions, or runs /session-logger:recent.
 argument-hint: "[number of sessions]"
-allowed-tools: Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/cli.mjs" recent:*)
+allowed-tools: Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/cli.mjs" recent:*), PowerShell(node "${CLAUDE_PLUGIN_ROOT}/scripts/cli.mjs" recent:*)
 ---
 
 List the user's latest logged Claude Code sessions.
 
 Arguments: $ARGUMENTS
 
-1. Run this command. If the arguments include a number, add
+1. With the Bash tool, run this command. If the arguments include a number, add
    `--limit <number>`. If they mention this project (or "here"), add `--here`.
 
    ```

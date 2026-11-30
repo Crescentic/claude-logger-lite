@@ -26,6 +26,9 @@ Only the latest release gets fixes.
   `~/.claude/session-logger/` or the folder `SESSION_LOGGER_DIR` names
 - Path traversal through hook input (for example a crafted `session_id`)
 - Anything that lets hook input run code
+- Text in a prompt or reply running as script, or loading anything, in
+  `sessions.html` (the `/session-logger:view` page)
+- `find` or `recent` printing more of a log than the matching turns
 
 ## Out of scope
 

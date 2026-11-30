@@ -19,6 +19,10 @@ Use it to:
 - **Review what an agent did**, with the [full log](#full-log), which also
   lists the files Claude touched, the commands it ran and the final git status.
 
+Find a past conversation by asking Claude (`/session-logger:find`), or read
+them all in your browser (`/session-logger:view`). See
+[Finding and reading past conversations](#finding-and-reading-past-conversations).
+
 No dependencies and no network calls: everything stays on your machine.
 
 ```
@@ -77,6 +81,45 @@ project scope logs only that project, and is written to the project's
 To install from a local clone instead, pass its path to
 `marketplace add` in place of `Crescentic/claude-logger-lite`.
 
+## Finding and reading past conversations
+
+| Command | What it does |
+| --- | --- |
+| `/session-logger:find <words>` | Finds sessions that contain every word, across all your projects, and answers from them, with links to the logs. |
+| `/session-logger:recent [n]` | Lists your last `n` sessions (10 by default): when, which project, the first prompt. |
+| `/session-logger:view` | Opens every conversation in your browser, as one page you can search. |
+
+You don't have to use the commands: ask "what did we decide about auth last
+week?" or "find the session where we fixed the login bug", and Claude
+searches your logs itself. The first time, Claude Code asks you to allow the
+skill.
+
+Searches are word matches, not AI guesses: a session matches if it contains
+every word, in any case, and words match inside longer words ("auth" finds
+"OAuth"). Say "in this project" to search only the current one.
+
+**What gets sent where.** `find` and `recent` print the matching parts of
+your logs into the conversation, so, like any file Claude reads, they are sent
+to Claude. They print only the matching turns, shortened, never a whole log.
+`view` sends nothing anywhere: see below.
+
+### The browser view
+
+`/session-logger:view` writes one page, `~/.claude/session-logger/logs/sessions.html`,
+and opens it in your default browser. It has your projects on the left, their
+sessions newest first, and the conversation you pick, with search across
+everything as you type (press `/` to jump to the search box).
+
+- **No server.** The page is a file on your disk. Nothing listens on a port,
+  and nothing keeps running after the command.
+- **No network.** The page's Content Security Policy blocks it from loading
+  or sending anything. Text from prompts and replies is shown as text and
+  can't run as code.
+- **A snapshot.** Run the command again to see newer sessions.
+- **Where there's no browser** (over SSH, in a Linux shell with no desktop,
+  or in Claude Code on the web), the command prints a `file://` link instead.
+  Set `SESSION_LOGGER_NO_OPEN=1` to never open a browser.
+
 ## Settings
 
 Set these as environment variables, or in the `env` block of
@@ -88,6 +131,7 @@ Set these as environment variables, or in the `env` block of
 | `SESSION_LOGGER_REPLIES` | `final` | `final` keeps Claude's final message for each turn. `all` keeps every message Claude wrote during the turn, such as "Let me check the tests" before running them. |
 | `SESSION_LOGGER_DIR` | `~/.claude/session-logger/logs/<project>/` | Where logs go. A relative path is taken from the project's git root (or the working directory outside git); an absolute one is used as given. See [Where logs go](#where-logs-go). |
 | `SESSION_LOGGER_MAX_COMMAND` | `500` | Longest command text kept in a full log, in characters. |
+| `SESSION_LOGGER_NO_OPEN` | off | Set to `1` so `/session-logger:view` prints the page's link instead of opening a browser. |
 | `SESSION_LOGGER_DISABLE` | off | Set to `1` to turn logging off. |
 
 For example, to get the full log in every project:
@@ -182,8 +226,9 @@ that copy the project folder (cloud sync, zip exports, Docker build contexts)
 copy the logs with it. That's why the default is outside the project.
 
 **Logs from 0.2.0** are in `docs/sessions/logs/` inside each project. They are
-left there; move them into the project's folder under
-`~/.claude/session-logger/logs/` if you want them in one place.
+left there, and `find`, `recent` and `view` still read them for the project
+you're in. Move them into the project's folder under
+`~/.claude/session-logger/logs/` to see them from every project.
 
 ## What it records, and what it doesn't
 
