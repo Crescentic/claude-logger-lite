@@ -10,6 +10,10 @@ installed copies need updating, so every release bumps it there and in
 
 ## [Unreleased]
 
+### Added
+
+- Mask common secrets in logged commands and descriptions by default. Set `SESSION_LOGGER_REDACT=0` to opt out.
+
 ## [0.2.0] - 2026-11-20
 
 First public release.

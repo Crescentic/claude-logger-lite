@@ -4,6 +4,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { repoName } from "../scripts/lib/git.ts"
+import { redact } from "../scripts/lib/redact.ts"
 import { logFileName } from "../scripts/lib/paths.ts"
 import { codeSpan, oneLine, parseLog, render, yamlString } from "../scripts/lib/render.ts"
 import type { SessionEvent, StartEvent } from "../scripts/lib/types.ts"
@@ -115,4 +116,24 @@ test("parseLog: reads logs from before front matter was quoted", () => {
   assert.equal(parsed.started, T)
   assert.deepEqual(parsed.commands, ["- `07:00:00` `ls`"])
   assert.equal(parseLog("no front matter").sessionId, "")
+})
+
+test("redact masks known token families and keeps the command readable", () => {
+  for (const prefix of ["ghp_", "gho_", "ghs_", "github_pat_", "sk-", "sk-ant-", "xoxb-", "xoxp-", "xoxa-", "xoxs-"]) {
+    assert.equal(redact("echo " + prefix + "example123456"), "echo [REDACTED]")
+  }
+  assert.equal(redact("echo AKIAABCDEFGHIJKLMNOP"), "echo [REDACTED]")
+  assert.equal(redact("git pull https://me:p%40ss@host.test/a"), "git pull https://me:[REDACTED]@host.test/a")
+  assert.equal(redact("Bearer abc.def=="), "Bearer [REDACTED]")
+  assert.equal(redact('curl -H "Authorization: Bearer fake"'), 'curl -H "Authorization: Bearer [REDACTED]"')
+  assert.equal(redact("curl -H 'Authorization: Basic abc=='"), "curl -H 'Authorization: Basic [REDACTED]'")
+  assert.equal(redact("Authorization: Token fake"), "Authorization: Token [REDACTED]")
+  assert.equal(redact("authorization: abc123"), "authorization: [REDACTED]")
+  for (const key of ["GITHUB_TOKEN", "APP_SECRET", "API_KEY", "PASSWORD", "password"]) {
+    assert.equal(redact(key + '="two words" npm test'), key + "=[REDACTED] npm test")
+    assert.equal(redact(key + "=fake; echo ok"), key + "=[REDACTED]; echo ok")
+  }
+  for (const text of ['git commit -m "fix key handling"', "echo TOKEN_COUNT=2", "echo Basic setup", "git pull https://me@host.test/a", "npm run task-build"]) {
+    assert.equal(redact(text), text)
+  }
 })
