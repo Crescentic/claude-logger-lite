@@ -27,6 +27,7 @@ function sandbox(): Sandbox {
   const env: Env = { ...process.env, CLAUDE_CONFIG_DIR: config }
   delete env.SESSION_LOGGER_DIR
   delete env.SESSION_LOGGER_DISABLE
+  delete env.SESSION_LOGGER_REDACT
   return { base, config, project, env }
 }
 
@@ -295,4 +296,30 @@ test("SESSION_LOGGER_DISABLE=1 writes nothing", () => {
   hook(box, "start", { session_id: ID, cwd: box.project }, { SESSION_LOGGER_DISABLE: "1" })
   assert.deepEqual(logs(box), [])
   assert.equal(fs.existsSync(box.config), false)
+})
+
+test("mask commands and descriptions before saving the event or Markdown", (t) => {
+  const box = sandbox()
+  t.after(() => fs.rmSync(box.base, { recursive: true, force: true }))
+  hook(box, "tool", bash(box, "GITHUB_TOKEN=fake-bash npm test"))
+  hook(box, "tool", {
+    session_id: ID,
+    cwd: box.project,
+    tool_name: "PowerShell",
+    tool_input: { command: "echo Bearer fake-shell", description: "PASSWORD=fake-note" },
+  })
+  for (const text of [fs.readFileSync(eventFile(box), "utf8"), ...logs(box)]) {
+    assert.doesNotMatch(text, /fake-(bash|shell|note)/)
+    assert.match(text, /GITHUB_TOKEN=\[REDACTED\]/)
+    assert.match(text, /Bearer \[REDACTED\]/)
+  }
+  assert.equal(logs(box).length, 1)
+})
+
+test("SESSION_LOGGER_REDACT=0 keeps the original command", (t) => {
+  const box = sandbox()
+  t.after(() => fs.rmSync(box.base, { recursive: true, force: true }))
+  hook(box, "tool", bash(box, "PASSWORD=fake-opt-out npm test"), { SESSION_LOGGER_REDACT: "0" })
+  assert.match(fs.readFileSync(eventFile(box), "utf8"), /PASSWORD=fake-opt-out/)
+  assert.match(logs(box)[0]!, /PASSWORD=fake-opt-out/)
 })
