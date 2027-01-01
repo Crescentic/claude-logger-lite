@@ -91,6 +91,7 @@ Set these as environment variables, or in the `env` block of
 | --- | --- | --- |
 | `SESSION_LOGGER_DIR` | `docs/sessions/logs` | Where logs go. Relative paths are from the git root (or the working directory outside git). |
 | `SESSION_LOGGER_GITIGNORE` | on | The log folder gets a `.gitignore` holding `*`, so logs stay out of commits. Set to `0` to commit them. |
+| `SESSION_LOGGER_REDACT` | on | Mask common secrets in commands and descriptions. Set to `0` to keep the original text. |
 | `SESSION_LOGGER_MAX_COMMAND` | `500` | Longest command text kept, in characters. |
 | `SESSION_LOGGER_DISABLE` | off | Set to `1` to turn logging off. |
 
@@ -102,8 +103,14 @@ Set these as environment variables, or in the `env` block of
 - **Not recorded:** your prompts, Claude's replies, tool output, searches
   (`Grep`, `Glob`), web fetches, MCP tools, or tool calls that failed.
 
-Commands are written as Claude ran them, so a token pasted into a command lands
-in the log. That is why the log folder ignores itself in git by default.
+By default the logger replaces common credentials with `[REDACTED]` before
+writing the session event file or Markdown. This includes GitHub, Slack and
+`sk-` tokens, AWS access key IDs, bearer tokens, common Authorization headers,
+URL passwords and assignments such as `API_KEY=...` and `PASSWORD=...`.
+
+Masking is best effort. Unusual quoting, custom formats and split secrets may
+still appear. Existing logs and events are unchanged. Review logs before
+sharing them, even with masking on.
 
 ## How it works
 
