@@ -9,6 +9,7 @@
 
 import { finalStatus } from "./lib/git.ts"
 import { debugLog } from "./lib/paths.ts"
+import { redact } from "./lib/redact.ts"
 import { appendEvent, ensureSession, pruneOldState, readEvents } from "./lib/store.ts"
 import {
   ofType,
@@ -31,7 +32,7 @@ const FILE_TOOLS: Record<string, Verb> = {
 const SHELL_TOOLS = new Set(["Bash", "PowerShell"])
 const SESSION_ID = /^[A-Za-z0-9_-]{1,128}$/
 
-function toolEvent(input: HookInput): FileEvent | CmdEvent | null {
+function toolEvent(input: HookInput, env: Env): FileEvent | CmdEvent | null {
   const name = input.tool_name ?? ""
   const args = input.tool_input ?? {}
   const t = new Date().toISOString()
@@ -41,12 +42,13 @@ function toolEvent(input: HookInput): FileEvent | CmdEvent | null {
     return typeof p === "string" && p ? { type: "file", t, tool: name, verb, path: p } : null
   }
   if (SHELL_TOOLS.has(name) && args.command) {
+    const mask = env.SESSION_LOGGER_REDACT === "0" ? String : redact
     return {
       type: "cmd",
       t,
       tool: name,
-      command: String(args.command),
-      description: args.description ? String(args.description) : "",
+      command: mask(String(args.command)),
+      description: args.description ? mask(String(args.description)) : "",
     }
   }
   return null
@@ -73,7 +75,7 @@ export function handle(event: string | undefined, input: HookInput, env: Env): v
   }
 
   if (event === "tool") {
-    const entry = toolEvent(input)
+    const entry = toolEvent(input, env)
     if (!entry) return
     const file = ensureSession(env, session, { late: true })?.file
     if (!file) return
